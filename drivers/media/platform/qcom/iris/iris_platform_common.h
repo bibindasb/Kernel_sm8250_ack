@@ -242,6 +242,9 @@ enum platform_pm_domain_type {
 struct iris_firmware_data {
 	void (*init_hfi_ops)(struct iris_core *core);
 
+	/* outputs can only be configured before the start and after a sequence change */
+	bool output_config_needs_reconfig;
+
 	u32 core_arch;
 
 	const struct platform_inst_fw_cap *inst_fw_caps_dec;

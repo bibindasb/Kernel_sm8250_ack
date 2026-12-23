@@ -199,6 +199,7 @@ static void iris_hfi_gen1_event_seq_changed(struct iris_inst *inst,
 	}
 
 	iris_hfi_gen1_read_changed_params(inst, pkt);
+	inst->fw_in_reconfig = true;
 
 	if (inst->state != IRIS_INST_ERROR && !(inst->sub_state & IRIS_INST_SUB_FIRST_IPSC)) {
 
