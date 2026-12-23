@@ -197,9 +197,14 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
 
 	if (inst->domain == DECODER) {
 		if (inst->state == IRIS_INST_STREAMING) {
-			if (V4L2_TYPE_IS_OUTPUT(plane))
+			/*
+			 * The firmware only takes a flush of the outputs alone while it waits
+			 * after a sequence change. In the middle of decoding,
+			 * VIDEO.VPU.1.0-00113 dies with a system error.
+			 */
+			if (V4L2_TYPE_IS_OUTPUT(plane) || !inst->fw_in_reconfig)
 				flush_type = HFI_FLUSH_ALL;
-			else if (V4L2_TYPE_IS_CAPTURE(plane))
+			else
 				flush_type = HFI_FLUSH_OUTPUT;
 
 			reinit_completion(&inst->flush_completion);
