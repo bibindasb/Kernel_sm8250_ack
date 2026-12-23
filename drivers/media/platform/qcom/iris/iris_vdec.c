@@ -206,6 +206,7 @@ int iris_vdec_try_fmt(struct iris_inst *inst, struct v4l2_format *f)
 
 int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 {
+	struct platform_inst_caps *caps = inst->core->iris_platform_data->inst_caps;
 	struct v4l2_format *fmt, *output_fmt;
 	struct vb2_queue *q;
 	u32 codec_align;
@@ -216,9 +217,13 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 		return -EBUSY;
 
 	/* Width and height are optional, so fall back to a valid placeholder
-	 * resolution until the real one is decoded from the bitstream.
+	 * resolution until the real one is decoded from the bitstream. The same
+	 * goes for a size the hardware can't do: Android's V4L2 Codec2 service
+	 * passes -1 x -1 for an unknown one.
 	 */
-	if (f->fmt.pix_mp.width == 0 && f->fmt.pix_mp.height == 0) {
+	if ((f->fmt.pix_mp.width == 0 && f->fmt.pix_mp.height == 0) ||
+	    f->fmt.pix_mp.width > caps->max_frame_width ||
+	    f->fmt.pix_mp.height > caps->max_frame_height) {
 		f->fmt.pix_mp.width = DEFAULT_WIDTH;
 		f->fmt.pix_mp.height = DEFAULT_HEIGHT;
 	}
