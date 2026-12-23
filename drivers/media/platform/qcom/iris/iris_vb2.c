@@ -3,6 +3,7 @@
  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/dma-mapping.h>
 #include <media/videobuf2-dma-contig.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-mem2mem.h>
@@ -259,6 +260,30 @@ exit:
 	mutex_unlock(&inst->lock);
 }
 
+/*
+ * Userspace writes the bitstream with the CPU. The exporter flushes a dma-buf when it is mapped,
+ * but a buffer that is queued again stays mapped, and Android's Codec2 doesn't ask for a flush
+ * (DMA_BUF_IOCTL_SYNC). Flush the written part where the video codec can't snoop the CPU caches.
+ * The buffer is contiguous for the device, the pages behind it are not.
+ */
+static void iris_vb2_flush_bitstream(struct vb2_buffer *vb)
+{
+	size_t left = min(vb2_get_plane_payload(vb, 0), vb2_plane_size(vb, 0));
+	dma_addr_t addr = vb2_dma_contig_plane_dma_addr(vb, 0);
+	struct device *dev = vb->vb2_queue->dev;
+	size_t len;
+
+	if (vb->memory != VB2_MEMORY_DMABUF || !dma_dev_need_sync(dev))
+		return;
+
+	while (left) {
+		len = min_t(size_t, left, PAGE_SIZE - offset_in_page(addr));
+		dma_sync_single_for_device(dev, addr, len, DMA_TO_DEVICE);
+		addr += len;
+		left -= len;
+	}
+}
+
 int iris_vb2_buf_prepare(struct vb2_buffer *vb)
 {
 	struct iris_inst *inst = vb2_get_drv_priv(vb->vb2_queue);
@@ -280,6 +305,10 @@ int iris_vb2_buf_prepare(struct vb2_buffer *vb)
 		    vb2_plane_size(vb, 0) < iris_get_buffer_size(inst, BUF_INPUT))
 			return -EINVAL;
 	}
+
+	if (inst->domain == DECODER && V4L2_TYPE_IS_OUTPUT(vb->type))
+		iris_vb2_flush_bitstream(vb);
+
 	return 0;
 }
 
