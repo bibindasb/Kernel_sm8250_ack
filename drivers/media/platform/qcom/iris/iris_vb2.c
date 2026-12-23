@@ -95,6 +95,13 @@ int iris_vb2_buf_init(struct vb2_buffer *vb2)
 	return 0;
 }
 
+/* Imported bitstream buffers are as large as userspace needs them; vb2 checks the payload */
+static bool iris_vb2_any_size(struct iris_inst *inst, struct vb2_queue *q)
+{
+	return inst->domain == DECODER && V4L2_TYPE_IS_OUTPUT(q->type) &&
+	       q->memory == VB2_MEMORY_DMABUF;
+}
+
 int iris_vb2_queue_setup(struct vb2_queue *q,
 			 unsigned int *num_buffers, unsigned int *num_planes,
 			 unsigned int sizes[], struct device *alloc_devs[])
@@ -142,7 +149,7 @@ int iris_vb2_queue_setup(struct vb2_queue *q,
 	}
 
 	*num_planes = 1;
-	sizes[0] = f->fmt.pix_mp.plane_fmt[0].sizeimage;
+	sizes[0] = iris_vb2_any_size(inst, q) ? SZ_4K : f->fmt.pix_mp.plane_fmt[0].sizeimage;
 
 unlock:
 	mutex_unlock(&inst->lock);
@@ -269,6 +276,7 @@ int iris_vb2_buf_prepare(struct vb2_buffer *vb)
 		    vb2_plane_size(vb, 0) < iris_get_buffer_size(inst, BUF_OUTPUT))
 			return -EINVAL;
 		if (vb->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
+		    !iris_vb2_any_size(inst, vb->vb2_queue) &&
 		    vb2_plane_size(vb, 0) < iris_get_buffer_size(inst, BUF_INPUT))
 			return -EINVAL;
 	}
