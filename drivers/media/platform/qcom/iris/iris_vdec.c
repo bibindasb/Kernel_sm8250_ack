@@ -367,6 +367,22 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
 {
 	int ret;
 
+	/*
+	 * HFI gen1 firmware starts from scratch here and gets its whole configuration, so a
+	 * sequence change or a drain from before the queue was stopped is over.
+	 */
+	if (inst->core->iris_firmware_data->output_config_needs_reconfig &&
+	    inst->state == IRIS_INST_INIT) {
+		ret = iris_inst_change_sub_state(inst, inst->sub_state &
+						 (IRIS_INST_SUB_FIRST_IPSC |
+						  IRIS_INST_SUB_DRC | IRIS_INST_SUB_DRC_LAST |
+						  IRIS_INST_SUB_DRAIN | IRIS_INST_SUB_DRAIN_LAST |
+						  IRIS_INST_SUB_INPUT_PAUSE |
+						  IRIS_INST_SUB_OUTPUT_PAUSE), 0);
+		if (ret)
+			return ret;
+	}
+
 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
 	if (ret)
 		return ret;
@@ -397,11 +413,30 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
 int iris_vdec_streamon_output(struct iris_inst *inst)
 {
 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+	bool started;
 	int ret;
 
-	ret = hfi_ops->session_set_config_params(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
-	if (ret)
-		return ret;
+	/*
+	 * HFI gen1 firmware takes the output configuration before the session starts and while it
+	 * waits after a sequence change. In between, VIDEO.VPU.1.0-00113 dies with a system error.
+	 */
+	started = inst->core->iris_firmware_data->output_config_needs_reconfig &&
+		  inst->state == IRIS_INST_INPUT_STREAMING && !inst->fw_in_reconfig;
+
+	/*
+	 * Android's V4L2 Codec2 service starts the capture queue with a placeholder size before
+	 * the stream header has been parsed. Keep that from the firmware: the buffers stay with
+	 * the driver, and the service sets the queue up again after the source change event.
+	 */
+	if (started && !inst->fw_min_count)
+		return 0;
+
+	/* Otherwise the configuration was sent when the session started */
+	if (!started) {
+		ret = hfi_ops->session_set_config_params(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+		if (ret)
+			return ret;
+	}
 
 	iris_get_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
 
@@ -445,7 +480,10 @@ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
 		iris_set_ts_metadata(inst, vbuf);
 
 	q = v4l2_m2m_get_vq(inst->m2m_ctx, vb2->type);
-	if (!vb2_is_streaming(q)) {
+	/* Also keep the buffers of a capture queue that waits for the stream header */
+	if (!vb2_is_streaming(q) ||
+	    (buf->type == BUF_OUTPUT && (inst->state == IRIS_INST_INIT ||
+					 inst->state == IRIS_INST_INPUT_STREAMING))) {
 		buf->attr |= BUF_ATTR_DEFERRED;
 		return 0;
 	}

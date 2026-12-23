@@ -182,6 +182,8 @@ static int iris_hfi_gen1_session_start(struct iris_inst *inst, u32 plane)
 	if (ret)
 		return ret;
 
+	inst->fw_in_reconfig = false;
+
 	return iris_inst_change_sub_state(inst, 0, IRIS_INST_SUB_LOAD_RESOURCES);
 }
 
@@ -274,6 +276,7 @@ static int iris_hfi_gen1_session_continue(struct iris_inst *inst, u32 plane)
 	struct hfi_session_pkt packet;
 
 	iris_hfi_gen1_packet_session_cmd(inst, &packet, HFI_CMD_SESSION_CONTINUE);
+	inst->fw_in_reconfig = false;
 
 	return iris_hfi_queue_cmd_write(inst->core, &packet, packet.shdr.hdr.size);
 }

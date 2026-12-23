@@ -208,6 +208,11 @@ int iris_session_streamoff(struct iris_inst *inst, u32 plane)
 		break;
 	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
 		buffer_type = BUF_OUTPUT;
+		/* A capture queue that waited for the stream header never got to the firmware */
+		if (inst->state == IRIS_INST_INIT || inst->state == IRIS_INST_INPUT_STREAMING) {
+			iris_flush_deferred_buffers(inst, buffer_type);
+			return 0;
+		}
 		break;
 	default:
 		return -EINVAL;
