@@ -407,6 +407,13 @@ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
 	bool found = false;
 	u32 flags = 0;
 
+	/*
+	 * When the client holds all output buffers, the firmware can have a decoded picture
+	 * that it couldn't write yet. A flush returns it, too, but there is no buffer for it.
+	 */
+	if (inst->domain == DECODER && !uncom_pkt->packet_buffer)
+		return;
+
 	if (inst->domain == DECODER) {
 		timestamp_hi = uncom_pkt->time_stamp_hi;
 		timestamp_lo = uncom_pkt->time_stamp_lo;
