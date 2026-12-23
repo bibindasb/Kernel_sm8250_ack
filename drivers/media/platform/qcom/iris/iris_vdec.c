@@ -303,6 +303,13 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 		inst->buffers[BUF_OUTPUT].min_count = iris_vpu_buf_count(inst, BUF_OUTPUT);
 		inst->buffers[BUF_OUTPUT].size = fmt->fmt.pix_mp.plane_fmt[0].sizeimage;
 
+		/*
+		 * Once the stream header has been parsed, the visible area comes from there. The
+		 * format only has the coded size, 1920x1088 for a 1920x1080 stream.
+		 */
+		if (inst->fw_min_count && vb2_is_streaming(v4l2_m2m_get_src_vq(inst->m2m_ctx)))
+			break;
+
 		inst->crop.top = 0;
 		inst->crop.left = 0;
 		inst->crop.width = f->fmt.pix_mp.width;
