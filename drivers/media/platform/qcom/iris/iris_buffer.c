@@ -729,7 +729,7 @@ static int iris_release_internal_buffers(struct iris_inst *inst,
 	return 0;
 }
 
-static int iris_release_input_internal_buffers(struct iris_inst *inst)
+int iris_release_input_internal_buffers(struct iris_inst *inst)
 {
 	const u32 *internal_buf_type;
 	u32 internal_buffer_count, i;

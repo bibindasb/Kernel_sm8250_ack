@@ -226,6 +226,13 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
 			if (!ret)
 				ret = iris_wait_for_session_response(inst, false);
 
+			/*
+			 * The next start sets new internal buffers. The firmware would keep these
+			 * as well, and hangs after a few rounds.
+			 */
+			if (!ret)
+				ret = iris_release_input_internal_buffers(inst);
+
 			iris_inst_change_sub_state(inst, IRIS_INST_SUB_LOAD_RESOURCES, 0);
 
 			iris_helper_buffers_done(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
@@ -436,6 +443,7 @@ static int iris_hfi_gen1_session_unset_buffers(struct iris_inst *inst, struct ir
 	pkt->response_req = true;
 	pkt->buffer_type = buffer_type;
 
+	reinit_completion(&inst->completion);
 	ret = iris_hfi_queue_cmd_write(inst->core, pkt, pkt->shdr.hdr.size);
 	if (ret)
 		goto exit;
