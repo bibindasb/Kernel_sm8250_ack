@@ -13,8 +13,10 @@
 
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
 #include <drm/drm_of.h>
+#include <drm/drm_print.h>
 
 #include "msm_drv.h"
 #include "msm_debugfs.h"
@@ -120,6 +122,17 @@ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
 	}
 	ddev->dev_private = priv;
 	priv->dev = ddev;
+
+	/*
+	 * A framebuffer of a phone takes thousands of single pages, which costs
+	 * more time than there is for a frame. Take large folios where the
+	 * system has some, everything goes on with small ones otherwise.
+	 */
+	ret = drm_gem_huge_mnt_create(ddev, "within_size");
+	if (drm_gem_get_huge_mnt(ddev))
+		drm_info(ddev, "Using Transparent Hugepage\n");
+	else if (ret)
+		drm_warn(ddev, "Can't use Transparent Hugepage (%d)\n", ret);
 
 	INIT_LIST_HEAD(&priv->objects);
 	mutex_init(&priv->obj_lock);
