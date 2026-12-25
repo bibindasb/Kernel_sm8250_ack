@@ -248,6 +248,9 @@ struct q6afe_port;
 
 struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id);
 int q6afe_port_start(struct q6afe_port *port);
+int q6afe_port_set_topology(struct q6afe_port *port, u32 topology_id);
+int q6afe_port_set_module_param(struct q6afe_port *port, u32 module_id,
+				u32 param_id, const void *data, u16 size);
 int q6afe_port_stop(struct q6afe_port *port);
 void q6afe_port_put(struct q6afe_port *port);
 int q6afe_get_port_id(int index);

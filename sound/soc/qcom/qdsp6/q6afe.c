@@ -42,6 +42,7 @@
 #define AFE_PARAM_ID_INT_DIGITAL_CDC_CLK_CONFIG	0x00010239
 
 #define AFE_PARAM_ID_SLIMBUS_CONFIG    0x00010212
+#define AFE_PARAM_ID_SET_TOPOLOGY	0x0001025A
 #define AFE_PARAM_ID_I2S_CONFIG	0x0001020D
 #define AFE_PARAM_ID_TDM_CONFIG	0x0001029D
 #define AFE_PARAM_ID_PORT_SLOT_MAPPING_CONFIG	0x00010297
@@ -422,6 +423,11 @@ struct afe_svc_cmd_set_param {
 	uint32_t payload_address_lsw;
 	uint32_t payload_address_msw;
 	uint32_t mem_map_handle;
+} __packed;
+
+struct afe_param_id_set_topology_cfg {
+	u32 minor_version;
+	u32 topology_id;
 } __packed;
 
 struct afe_port_cmd_set_param_v2 {
@@ -1235,6 +1241,44 @@ static int q6afe_port_set_param_v2(struct q6afe_port *port, void *data,
 
 	return ret;
 }
+
+/**
+ * q6afe_port_set_module_param() - Set a parameter of a module in the path of a port
+ *
+ * @port: Instance of afe port
+ * @module_id: module in the topology of the port
+ * @param_id: parameter of the module
+ * @data: value of the parameter
+ * @size: size of the value in bytes, a multiple of four
+ *
+ * Return: zero on success or a negative error
+ */
+int q6afe_port_set_module_param(struct q6afe_port *port, u32 module_id,
+				u32 param_id, const void *data, u16 size)
+{
+	return q6afe_port_set_param_v2(port, (void *)data, param_id, module_id, size);
+}
+EXPORT_SYMBOL_GPL(q6afe_port_set_module_param);
+
+/**
+ * q6afe_port_set_topology() - Choose the modules in the path of a port
+ *
+ * @port: Instance of afe port, not started yet
+ * @topology_id: topology that the DSP knows
+ *
+ * Return: zero on success or a negative error
+ */
+int q6afe_port_set_topology(struct q6afe_port *port, u32 topology_id)
+{
+	struct afe_param_id_set_topology_cfg cfg = {
+		.minor_version = 1,
+		.topology_id = topology_id,
+	};
+
+	return q6afe_port_set_param_v2(port, &cfg, AFE_PARAM_ID_SET_TOPOLOGY,
+				       AFE_MODULE_AUDIO_DEV_INTERFACE, sizeof(cfg));
+}
+EXPORT_SYMBOL_GPL(q6afe_port_set_topology);
 
 static int q6afe_port_set_lpass_clock(struct q6afe_port *port,
 				 struct afe_clk_cfg *cfg)

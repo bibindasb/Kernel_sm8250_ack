@@ -20,6 +20,7 @@
 #define AVCS_CMDRSP_ADSP_EVENT_GET_STATE	0x0001290D
 #define AVCS_GET_VERSIONS       0x00012905
 #define AVCS_GET_VERSIONS_RSP   0x00012906
+#define AVCS_CMD_REGISTER_TOPOLOGIES		0x00012923
 #define AVCS_CMD_GET_FWK_VERSION	0x001292c
 #define AVCS_CMDRSP_GET_FWK_VERSION	0x001292d
 
@@ -50,12 +51,21 @@ struct avcs_cmdrsp_get_fwk_version {
 	struct avcs_svc_api_info svc_api_info[];
 } __packed;
 
+struct avcs_cmd_register_topologies {
+	uint32_t payload_addr_lsw;
+	uint32_t payload_addr_msw;
+	/* 0: the topologies are in this packet */
+	uint32_t mem_map_handle;
+	uint32_t payload_size;
+} __packed;
+
 struct q6core {
 	struct apr_device *adev;
 	wait_queue_head_t wait;
 	uint32_t avcs_state;
 	struct mutex lock;
 	bool resp_received;
+	uint32_t resp_status;
 	uint32_t num_services;
 	struct avcs_cmdrsp_get_fwk_version *fwk_version;
 	struct avcs_cmdrsp_get_version *svc_version;
@@ -91,6 +101,10 @@ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *d
 		case AVCS_CMD_ADSP_EVENT_GET_STATE:
 			if (result->status == ADSP_EUNSUPPORTED)
 				core->get_state_supported = false;
+			core->resp_received = true;
+			break;
+		case AVCS_CMD_REGISTER_TOPOLOGIES:
+			core->resp_status = result->status;
 			core->resp_received = true;
 			break;
 		}
@@ -324,6 +338,57 @@ bool q6core_is_adsp_ready(void)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(q6core_is_adsp_ready);
+
+/**
+ * q6core_register_topologies() - Tell the DSP about customized topologies
+ * @data: number of topologies, followed by the topologies
+ * @size: size of the data in bytes
+ *
+ * Return: zero on success or a negative error
+ */
+int q6core_register_topologies(const void *data, size_t size)
+{
+	struct avcs_cmd_register_topologies *cmd;
+	int pkt_size = APR_HDR_SIZE + sizeof(*cmd) + size;
+	struct apr_pkt *pkt;
+	int ret;
+
+	if (!g_core)
+		return -ENODEV;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	cmd = p + APR_HDR_SIZE;
+	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+					   APR_HDR_LEN(APR_HDR_SIZE), APR_PKT_VER);
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.opcode = AVCS_CMD_REGISTER_TOPOLOGIES;
+	cmd->payload_size = size;
+	memcpy(cmd + 1, data, size);
+
+	guard(mutex)(&g_core->lock);
+	g_core->resp_received = false;
+	ret = apr_send_pkt(g_core->adev, pkt);
+	if (ret < 0)
+		return ret;
+
+	ret = wait_event_timeout(g_core->wait, g_core->resp_received,
+				 msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
+	if (!ret)
+		return -ETIMEDOUT;
+	g_core->resp_received = false;
+	if (g_core->resp_status) {
+		dev_err(&g_core->adev->dev, "topologies refused: 0x%x\n",
+			g_core->resp_status);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(q6core_register_topologies);
 
 static int q6core_probe(struct apr_device *adev)
 {
