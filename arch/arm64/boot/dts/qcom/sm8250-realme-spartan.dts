@@ -1502,7 +1502,7 @@
 };
 
 /*
- * Audio: 2x TFA9874 (tfa987x, no speaker protection firmware) on tertiary
+ * Audio: 2x TFA9874 (tfa987x, speaker protection in the DSP) on tertiary
  * MI2S, WCD9385 headset codec over SoundWire RX/TX. See notes/AUDIO-RESEARCH.md.
  */
 / {
@@ -1537,23 +1537,35 @@
 };
 
 &i2c15 {
-	/* 0x34: physically top earpiece/speaker (verified live on spartan), vendor tfa_channel = 1 */
+	/* 0x34: top speaker and earpiece, plays the left channel. Settings from the vendor's tfa98xx.cnt */
 	spkr_34: audio-codec@34 {
 		compatible = "nxp,tfa9874";
 		reg = <0x34>;
 		vddd-supply = <&vreg_s4a_1p8>;
-		sound-channel = <1>;
+		sound-channel = <0>;
 		sound-name-prefix = "Top Speaker";
+		max-coil-current = <12>;
+		first-boost-voltage = <30>;
+		second-boost-voltage = <51>;
+		first-boost-trip-lvl = <10>;
+		second-boost-trip-lvl = <5>;
+		boost-attenuation = <6>;
 		#sound-dai-cells = <0>;
 	};
 
-	/* 0x35: physically bottom loudspeaker (verified live on spartan), vendor tfa_channel = 0 */
+	/* 0x35: speaker at the bottom, plays the right channel */
 	spkr_35: audio-codec@35 {
 		compatible = "nxp,tfa9874";
 		reg = <0x35>;
 		vddd-supply = <&vreg_s4a_1p8>;
-		sound-channel = <0>;
+		sound-channel = <1>;
 		sound-name-prefix = "Bottom Speaker";
+		max-coil-current = <12>;
+		first-boost-voltage = <30>;
+		second-boost-voltage = <55>;
+		first-boost-trip-lvl = <10>;
+		second-boost-trip-lvl = <5>;
+		boost-attenuation = <5>;
 		#sound-dai-cells = <0>;
 	};
 };
@@ -1562,6 +1574,10 @@
 	dai@20 {
 		reg = <TERTIARY_MI2S_RX>;
 		qcom,sd-lines = <1>;
+		/* In the order of their slots, the DSP gets the resistances like that */
+		nxp,amplifiers = <&spkr_34>, <&spkr_35>;
+		nxp,feedback-sd-line = <0>;
+		firmware-name = "qcom/sm8250/realme/spartan/tfadsp.bin";
 	};
 
 	dai@21 {
@@ -1603,6 +1619,7 @@
 &sound {
 	compatible = "qcom,sm8250-sndcard";
 	model = "SM8250-Spartan";
+	qcom,tertiary-mi2s-32bit-slots;
 
 	pinctrl-0 = <&tert_mi2s_active>;
 	pinctrl-1 = <&tert_mi2s_sleep>;
