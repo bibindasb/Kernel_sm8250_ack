@@ -15,6 +15,7 @@
 #include "q6dsp-lpass-ports.h"
 #include "q6dsp-common.h"
 #include "q6afe.h"
+#include "q6afe-tfadsp.h"
 
 
 struct q6afe_dai_priv_data {
@@ -32,6 +33,7 @@ struct q6afe_dai_data {
 	struct q6afe_port_config port_config[AFE_PORT_MAX];
 	bool is_port_started[AFE_PORT_MAX];
 	struct q6afe_dai_priv_data priv[AFE_PORT_MAX];
+	struct q6afe_tfadsp *tfadsp;
 };
 
 static int q6slim_hw_params(struct snd_pcm_substream *substream,
@@ -376,12 +378,17 @@ static void q6afe_dai_shutdown(struct snd_pcm_substream *substream,
 	if (!dai_data->is_port_started[dai->id])
 		return;
 
+	if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+		q6afe_tfadsp_stopping(dai_data->tfadsp, substream);
+
 	rc = q6afe_port_stop(dai_data->port[dai->id]);
 	if (rc < 0)
 		dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
 
 	dai_data->is_port_started[dai->id] = false;
 
+	if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+		q6afe_tfadsp_stopped(dai_data->tfadsp);
 }
 
 static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
@@ -391,12 +398,16 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 	int rc;
 
 	if (dai_data->is_port_started[dai->id]) {
+		if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+			q6afe_tfadsp_stopping(dai_data->tfadsp, substream);
 		/* stop the port and restart with new port config */
 		rc = q6afe_port_stop(dai_data->port[dai->id]);
 		if (rc < 0) {
 			dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
 			return rc;
 		}
+		if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+			q6afe_tfadsp_stopped(dai_data->tfadsp);
 	}
 
 	switch (dai->id) {
@@ -421,6 +432,9 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 				dai->id);
 			return rc;
 		}
+		if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+			q6afe_tfadsp_prepare(dai_data->tfadsp, dai_data->port[dai->id],
+					     &dai_data->port_config[dai->id].i2s_cfg);
 		break;
 	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
 		q6afe_tdm_port_prepare(dai_data->port[dai->id],
@@ -441,9 +455,13 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 	rc = q6afe_port_start(dai_data->port[dai->id]);
 	if (rc < 0) {
 		dev_err(dai->dev, "fail to start AFE port %x\n", dai->id);
+		if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+			q6afe_tfadsp_stopped(dai_data->tfadsp);
 		return rc;
 	}
 	dai_data->is_port_started[dai->id] = true;
+	if (q6afe_tfadsp_is_for(dai_data->tfadsp, dai->id))
+		q6afe_tfadsp_started(dai_data->tfadsp, dai_data->port[dai->id], substream);
 
 	return 0;
 }
@@ -1059,7 +1077,49 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
 		0, SND_SOC_NOPM, 0, 0),
 };
 
+static int q6afe_dai_protection_get(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct q6afe_dai_data *dai_data = snd_soc_component_get_drvdata(component);
+
+	ucontrol->value.integer.value[0] = q6afe_tfadsp_get_enabled(dai_data->tfadsp);
+
+	return 0;
+}
+
+static int q6afe_dai_protection_put(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct q6afe_dai_data *dai_data = snd_soc_component_get_drvdata(component);
+	bool on = !!ucontrol->value.integer.value[0];
+
+	if (q6afe_tfadsp_get_enabled(dai_data->tfadsp) == on)
+		return 0;
+	q6afe_tfadsp_set_enabled(dai_data->tfadsp, on);
+
+	return 1;
+}
+
+static const struct snd_kcontrol_new q6afe_dai_protection_controls[] = {
+	SOC_SINGLE_BOOL_EXT("Speaker Protection Switch", 0,
+			    q6afe_dai_protection_get, q6afe_dai_protection_put),
+};
+
+static int q6afe_dai_component_probe(struct snd_soc_component *component)
+{
+	struct q6afe_dai_data *dai_data = snd_soc_component_get_drvdata(component);
+
+	if (!dai_data->tfadsp)
+		return 0;
+
+	return snd_soc_add_component_controls(component, q6afe_dai_protection_controls,
+					      ARRAY_SIZE(q6afe_dai_protection_controls));
+}
+
 static const struct snd_soc_component_driver q6afe_dai_component = {
+	.probe		= q6afe_dai_component_probe,
 	.name		= "q6afe-dai-component",
 	.dapm_widgets = q6afe_dai_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(q6afe_dai_widgets),
@@ -1108,6 +1168,8 @@ static void of_q6afe_parse_dai_data(struct device *dev,
 			for (i = 0; i < num_lines; i++)
 				priv->sd_line_mask |= BIT(lines[i]);
 
+			if (!data->tfadsp)
+				data->tfadsp = q6afe_tfadsp_parse(dev, node, id);
 			break;
 		case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
 			priv = &data->priv[id];
