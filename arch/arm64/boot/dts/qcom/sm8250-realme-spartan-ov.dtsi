@@ -16,7 +16,7 @@
 
 &cci0_i2c0 {
 	camera@36 {
-		compatible = "qtech,rmx3371-ov64b";
+		compatible = "qtech,spartan-ov64b";
 		reg = <0x36>;
 		clocks = <&camcc CAM_CC_MCLK0_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
@@ -71,7 +71,7 @@
 
 &cci1_i2c0 {
 	camera@3d {
-		compatible = "shine,rmx3371-ov02b10";
+		compatible = "shine,spartan-ov02b10";
 		reg = <0x3d>;
 		clocks = <&camcc CAM_CC_MCLK3_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;

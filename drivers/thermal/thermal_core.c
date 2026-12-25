@@ -324,7 +324,7 @@ static void thermal_zone_device_halt(struct thermal_zone_device *tz,
 	int poweroff_delay_ms = CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS;
 	const char *msg = "Temperature too high";
 
-	/* RMX3371 bring-up: thermal_diag_nohalt=1 only logs (find bogus zones) */
+	/* spartan bring-up: thermal_diag_nohalt=1 only logs (find bogus zones) */
 	if (thermal_diag_nohalt) {
 		dev_emerg_ratelimited(&tz->device,
 			"%s: critical temperature reached (%d mC), thermal_diag_nohalt: not halting\n",

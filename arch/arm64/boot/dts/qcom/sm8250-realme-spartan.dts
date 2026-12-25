@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * realme GT Neo 3T (RMX3371), SM8250-AC (Snapdragon 870).
+ * realme GT Neo 3T (spartan, model RMX3371), SM8250-AC (Snapdragon 870).
  *
  * Experimental: never booted on this device. Every value below is taken
  * from the vendor device tree (oplus project 21733, prjversion 21732:
@@ -56,10 +56,10 @@
 
 / {
 	model = "realme GT Neo 3T";
-	compatible = "realme,rmx3371", "qcom,sm8250";
+	compatible = "realme,spartan", "qcom,sm8250";
 	chassis-type = "handset";
 
-	/* realme/OPLUS ABL selects the dtb (and dtbo entry) by oplus,dtsi_no (RMX3371 = 21623) */
+	/* realme/OPLUS ABL selects the dtb (and dtbo entry) by oplus,dtsi_no (spartan = 21623) */
 	oplus,dtsi_no = <0x5477>;
 
 	/* kona-v2.1.dtsi msm-id; board-id from kona-mtp-overlay.dts / kona-v2.1.dts */
@@ -360,7 +360,7 @@
 };
 
 &adsp {
-	firmware-name = "qcom/sm8250/realme/rmx3371/adsp.mbn";
+	firmware-name = "qcom/sm8250/realme/spartan/adsp.mbn";
 
 	status = "okay";
 };
@@ -711,7 +711,7 @@
 };
 
 &cdsp {
-	firmware-name = "qcom/sm8250/realme/rmx3371/cdsp.mbn";
+	firmware-name = "qcom/sm8250/realme/spartan/cdsp.mbn";
 
 	status = "okay";
 };
@@ -754,7 +754,7 @@
 };
 
 &gpu_zap_shader {
-	firmware-name = "qcom/sm8250/realme/rmx3371/a650_zap.mbn";
+	firmware-name = "qcom/sm8250/realme/spartan/a650_zap.mbn";
 };
 
 /* NXP SN100T; the vendor node also lists CLKREQ on GPIO7 */
@@ -817,7 +817,7 @@
 		 * L2 0.95-1.1 V, L3 2.7-2.8 V, L4 1.8-2.9 V, L6 1.5-2.9 V.
 		 * The values below are the camera consumers' requests on the
 		 * 8 mV grid of the mainline driver. L5 and L7 have no
-		 * RMX3371 consumer and are left out.
+		 * spartan consumer and are left out.
 		 */
 		regulators {
 			/* IMX471 DVDD asks 1.05 V: first step is 1.056 V */
@@ -1175,7 +1175,7 @@
 };
 
 &slpi {
-	firmware-name = "qcom/sm8250/realme/rmx3371/slpi.mbn";
+	firmware-name = "qcom/sm8250/realme/spartan/slpi.mbn";
 
 	status = "okay";
 };
@@ -1496,7 +1496,7 @@
 };
 
 &venus {
-	firmware-name = "qcom/sm8250/realme/rmx3371/venus.mbn";
+	firmware-name = "qcom/sm8250/realme/spartan/venus.mbn";
 
 	status = "okay";
 };
@@ -1537,7 +1537,7 @@
 };
 
 &i2c15 {
-	/* 0x34: physically top earpiece/speaker (verified live on RMX3371), vendor tfa_channel = 1 */
+	/* 0x34: physically top earpiece/speaker (verified live on spartan), vendor tfa_channel = 1 */
 	spkr_34: audio-codec@34 {
 		compatible = "nxp,tfa9874";
 		reg = <0x34>;
@@ -1547,7 +1547,7 @@
 		#sound-dai-cells = <0>;
 	};
 
-	/* 0x35: physically bottom loudspeaker (verified live on RMX3371), vendor tfa_channel = 0 */
+	/* 0x35: physically bottom loudspeaker (verified live on spartan), vendor tfa_channel = 0 */
 	spkr_35: audio-codec@35 {
 		compatible = "nxp,tfa9874";
 		reg = <0x35>;
@@ -1602,7 +1602,7 @@
 
 &sound {
 	compatible = "qcom,sm8250-sndcard";
-	model = "SM8250-RMX3371";
+	model = "SM8250-Spartan";
 
 	pinctrl-0 = <&tert_mi2s_active>;
 	pinctrl-1 = <&tert_mi2s_sleep>;
@@ -1780,7 +1780,7 @@
 };
 
 /*
- * Board thermistors, channel map from the RMX3371 (project 21623) downstream kona-mtp.dtsi:
+ * Board thermistors, channel map from the spartan (project 21623) downstream kona-mtp.dtsi:
  *   pm8150:  xo_therm (XO_THERM), skin_therm (AMUX_THM1), pa_therm1 (AMUX_THM2)
  *            (xo_therm and pa_therm1 read -40 C = open input on this board: ADC channel only)
  *   pm8150b: 4g_pa_therm (AMUX_THM1), conn_therm (AMUX_THM3, USB connector)
@@ -1965,7 +1965,7 @@
 				skin_b4: trip-b4 { temperature = <49000>; hysteresis = <1500>; type = "passive"; };
 				skin_b5: trip-b5 { temperature = <51000>; hysteresis = <2000>; type = "passive"; };
 
-				/* only reported to Android, same numbers as thermal-rmx3371.json */
+				/* only reported to Android, same numbers as thermal-spartan.json */
 				trip-severe { temperature = <54000>; hysteresis = <2000>; type = "hot"; };
 				trip-critical { temperature = <57000>; hysteresis = <2000>; type = "hot"; };
 				trip-emergency { temperature = <60000>; hysteresis = <2000>; type = "hot"; };
@@ -2204,8 +2204,8 @@
 	};
 };
 
-#include "sm8250-realme-rmx3371-ov.dtsi"
-#include "sm8250-realme-rmx3371-voice.dtsi"
+#include "sm8250-realme-spartan-ov.dtsi"
+#include "sm8250-realme-spartan-voice.dtsi"
 
 &soc {
 	/*

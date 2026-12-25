@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * RMX3371 circuit-switched voice: ADSP APR MVM/CVS/CVP services, the voice
+ * spartan circuit-switched voice: ADSP APR MVM/CVS/CVP services, the voice
  * mailbox carve-out and the CS-Voice DAI link used by the q6voice drivers.
  * APR topology adapted from Timo's SM8250 patch 0119; mailbox size and
  * alignment from the Realme 21733 kona.dtsi; SMMU context matches q6asmdai.

@@ -529,7 +529,7 @@ static const struct mhi_controller_config modem_qcom_sdx55_flashless_config = {
 	.event_cfg = modem_qcom_v1_mhi_events,
 };
 
-static const struct mhi_channel_config rmx3371_sdx55_channels[] = {
+static const struct mhi_channel_config spartan_sdx55_channels[] = {
 	/* A whole Sahara READ_DATA response is queued as one chained transfer */
 	MHI_CHANNEL_CONFIG_UL_SBL_AMSS(2, "SAHARA", 128, 0),
 	MHI_CHANNEL_CONFIG_DL_SBL_AMSS(3, "SAHARA", 32, 0),
@@ -546,7 +546,7 @@ static const struct mhi_channel_config rmx3371_sdx55_channels[] = {
 	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 8, 0),
 	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 2),
 	MHI_CHANNEL_CONFIG_DL(47, "IP_SW0", 64, 3),
-	/* ADSP satellite channels share offload event ring 4 on Realme RMX3371. */
+	/* ADSP satellite channels share offload event ring 4 on Realme spartan. */
 	{
 		.num = 50,
 		.name = "ADSP_0",
@@ -628,7 +628,7 @@ static const struct mhi_channel_config rmx3371_sdx55_channels[] = {
 /* Keep DSP-owned and reserved ring slots (4, 5, 6) off the host IP path.
  * IP_HW0 stays on MSI 5 and 6 via event rings 7 and 8.
  */
-static struct mhi_event_config rmx3371_sdx55_events[] = {
+static struct mhi_event_config spartan_sdx55_events[] = {
 	[0] = MHI_EVENT_CONFIG_CTRL(0, 64),
 	[1] = MHI_EVENT_CONFIG_DATA(1, 128),
 	[2] = MHI_EVENT_CONFIG_SW_DATA(2, 64),
@@ -661,13 +661,13 @@ static struct mhi_event_config rmx3371_sdx55_events[] = {
 	[8] = MHI_EVENT_CONFIG_HW_DATA(5, 2048, 101),
 };
 
-static const struct mhi_controller_config rmx3371_sdx55_config = {
+static const struct mhi_controller_config spartan_sdx55_config = {
 	.max_channels = 128,
 	.timeout_ms = 20000,
-	.num_channels = ARRAY_SIZE(rmx3371_sdx55_channels),
-	.ch_cfg = rmx3371_sdx55_channels,
-	.num_events = ARRAY_SIZE(rmx3371_sdx55_events),
-	.event_cfg = rmx3371_sdx55_events,
+	.num_channels = ARRAY_SIZE(spartan_sdx55_channels),
+	.ch_cfg = spartan_sdx55_channels,
+	.num_events = ARRAY_SIZE(spartan_sdx55_events),
+	.event_cfg = spartan_sdx55_events,
 };
 
 /*
@@ -1670,7 +1670,7 @@ static int mhi_pci_get_irqs(struct mhi_controller *mhi_cntrl,
 	 * No explicit pci_free_irq_vectors required, done by pcim_release.
 	 */
 	/* Reserved SDX55 offload slots (4, 5, 6) do not consume host MSI vectors. */
-	if (mhi_cntrl_config == &rmx3371_sdx55_config)
+	if (mhi_cntrl_config == &spartan_sdx55_config)
 		mhi_cntrl->nr_irqs = 7;
 	else
 		mhi_cntrl->nr_irqs = 1 + mhi_cntrl_config->num_events;
@@ -2073,8 +2073,8 @@ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		mhi_cntrl_config = info->config;
 
 	if (mhi_cntrl_config == &modem_qcom_sdx55_flashless_config &&
-	    of_machine_is_compatible("realme,rmx3371"))
-		mhi_cntrl_config = &rmx3371_sdx55_config;
+	    of_machine_is_compatible("realme,spartan"))
+		mhi_cntrl_config = &spartan_sdx55_config;
 
 	/* Initialize health check monitor only for Physical functions */
 	if (!pdev->is_virtfn)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * RMX3371 raw camera bring-up. Only QTech OV64B and Shine OV02B10
+ * spartan raw camera bring-up. Only QTech OV64B and Shine OV02B10
  * modules with the validated local 24 MHz mode tables are supported.
  */
 #include <linux/clk.h>
@@ -15,7 +15,7 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 
-#include "rmx3371-ov-profiles.h"
+#include "spartan-ov-profiles.h"
 
 #define RMX_XCLK 24000000
 
@@ -492,15 +492,15 @@ static const struct dev_pm_ops rmx_pm = {
 };
 
 static const struct of_device_id rmx_ids[] = {
-	{ .compatible = "qtech,rmx3371-ov64b", .data = &qtech },
-	{ .compatible = "shine,rmx3371-ov02b10", .data = &shine },
+	{ .compatible = "qtech,spartan-ov64b", .data = &qtech },
+	{ .compatible = "shine,spartan-ov02b10", .data = &shine },
 	{}
 };
 MODULE_DEVICE_TABLE(of, rmx_ids);
 
 static struct i2c_driver rmx_driver = {
 	.driver = {
-		.name = "rmx3371-ov",
+		.name = "spartan-ov",
 		.of_match_table = rmx_ids,
 		.pm = &rmx_pm,
 	},
@@ -509,5 +509,5 @@ static struct i2c_driver rmx_driver = {
 };
 module_i2c_driver(rmx_driver);
 
-MODULE_DESCRIPTION("Realme RMX3371 rear OmniVision sensor bring-up");
+MODULE_DESCRIPTION("Realme spartan rear OmniVision sensor bring-up");
 MODULE_LICENSE("GPL");

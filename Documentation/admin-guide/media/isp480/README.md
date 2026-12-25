@@ -1,9 +1,9 @@
-# RMX3371 native ISP investigation
+# spartan native ISP investigation
 
 
 [Phase 3 — integrated one-shot capture and device test record](PIX-CAPTURE.md)
 
-Branch `rmx3371-ack-7.3-isp480` starts at ACK device commit `f9fdb7a55`. Worktree `/root/rom/mainline/wt-isp480`. Target the current `rmx3371-ack-7.3` after validation. The existing GitHub main is the separate 7.2 lineage. No fingerprint dependency, GitHub push, merge, ROM edit or permanent flash.
+Branch `rmx3371-ack-7.3-isp480` starts at ACK device commit `f9fdb7a55`. Worktree `/root/rom/mainline/wt-isp480`. Target the current `calcite` after validation. The existing GitHub main is the separate 7.2 lineage. No fingerprint dependency, GitHub push, merge, ROM edit or permanent flash.
 
 [Phase 2 RAW_DUMP implementation, test results and remaining gates](RAW_DUMP.md)
 
@@ -92,7 +92,7 @@ python3 tools/testing/isp480/audit.py "$D" > "$O/recheck.md"
 cmp "$O/recheck.md" Documentation/admin-guide/media/isp480/registers.md
 gcc -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I"$C" tools/testing/isp480/geometry.c -o "$O/geometry"
 "$O/geometry"
-make ARCH=arm64 LLVM=1 O="$O/out" rmx3371_defconfig
+make ARCH=arm64 LLVM=1 O="$O/out" spartan_defconfig
 make ARCH=arm64 LLVM=1 O="$O/out" -j4 "$C/"
 ```
 

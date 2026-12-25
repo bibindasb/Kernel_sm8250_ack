@@ -6,7 +6,7 @@ The ISP branch now compiles an internal IPP and WM10 backend. Its register seque
 
 ## Corrected sensor contract
 
-The OV driver rmx3371-ov.c at lines 260, 269 and 286 advertises SBGGR10_1X10. Camera HAL Camss.cpp lines 41–42 negotiates that bus code and SBGGR10P but interprets samples as RAW10_RGGB. The previous dry-run trigger required SRGGB10P and would miss this sensor. The branch now checks the negotiated BGGR label. Neither the HAL nor the sensor was changed. Preserve Bayer phase and determine actual colour order with a chart before publishing a processed format.
+The OV driver spartan-ov.c at lines 260, 269 and 286 advertises SBGGR10_1X10. Camera HAL Camss.cpp lines 41–42 negotiates that bus code and SBGGR10P but interprets samples as RAW10_RGGB. The previous dry-run trigger required SRGGB10P and would miss this sensor. The branch now checks the negotiated BGGR label. Neither the HAL nor the sensor was changed. Preserve Bayer phase and determine actual colour order with a chart before publishing a processed format.
 
 ## Implementation
 
@@ -28,7 +28,7 @@ A completion notification does not guarantee that the hardware has stopped. The 
 - ARM64 clang r596125 rebuilt both modified CAMSS objects and built-in.a in /root/rom/notes/isp480/out. No boot image or full kernel link. Kernel patch check reported zero errors and the generic new-file MAINTAINERS warning.
 - Host fixture compiles the driver source with a simulated device and MMIO. It exercises missing hooks, unsupported routes and format, capacity, stride, 32-bit DMA boundary, register order and selected values, all non-WM10 IRQ bits, duplicate completion, combined error, failed latch and halt timeout. Polling is simulated and does not prove timing or actual DMA safety.
 - The original geometry sweep and register index comparison still pass. The synthetic frame checker verified 3145728 samples, a single-bit error and invalid upper bits. [Linux 10-bit Bayer storage](https://docs.kernel.org/6.14/userspace-api/media/v4l/pixfmt-srggb10.html) describes the target 16-bit little-endian layout.
-- The RMX3371 and SM8250 Realme cam_vfe480.h files match byte for byte. The OnePlus SM8250 reference also supplies hardware tables. No verified RAW tap selector sequence was identified in the three inspected kernel references.
+- The spartan and SM8250 Realme cam_vfe480.h files match byte for byte. The OnePlus SM8250 reference also supplies hardware tables. No verified RAW tap selector sequence was identified in the three inspected kernel references.
 
 Run from the ISP worktree after the [baseline build](README.md).
 

@@ -4,7 +4,7 @@
 
 Branch `rmx3371-ack-7.3-isp480` only. The B50 RDI link and Android provider remain the defaults. The diagnostic temporarily borrows the idle video0 pipeline for IPP and WM10 without starting an RDI writer. This is an experimental kernel-private ioctl, not a stable userspace ABI or a hardware JPEG or preview pipeline.
 
-The reference is the phone's own ARM64 camera.qcom.so, build ID 6d54eea27ec4c8252912c70cdc100f04 in the RMX3371 vendor tree. The following are device-specific observations and hypotheses. No proprietary files are included in the branch.
+The reference is the phone's own ARM64 camera.qcom.so, build ID 6d54eea27ec4c8252912c70cdc100f04 in the spartan vendor tree. The following are device-specific observations and hypotheses. No proprietary files are included in the branch.
 
 |Evidence in this build|Interpretation|
 |---|---|
@@ -38,7 +38,7 @@ The host MMIO fixture checks the real tap and latch callbacks in addition to the
 
 ## Device experiments · 21 December 2026
 
-All trials used temporary fastboot boot on RMX3371. The phone reported Titan 0x40800, version 0x20000001. Boot partition SHA256 before testing was 9fedf57a953d4b12032753f7c734ec00cd389e5609f10f09afc55d5bfa75f588 (B50). Nine vendor module files matched by hash and 174 unique imported kernel symbols checked against vmlinux.symvers.
+All trials used temporary fastboot boot on spartan. The phone reported Titan 0x40800, version 0x20000001. Boot partition SHA256 before testing was 9fedf57a953d4b12032753f7c734ec00cd389e5609f10f09afc55d5bfa75f588 (B50). Nine vendor module files matched by hash and 174 unique imported kernel symbols checked against vmlinux.symvers.
 
 |Trial|Observation|Decision|
 |---|---|---|

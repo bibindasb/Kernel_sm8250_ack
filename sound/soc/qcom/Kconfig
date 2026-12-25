@@ -141,7 +141,7 @@ config SND_SOC_QDSP6_VOICE
 	help
 	  APR clients for the ADSP voice services (MVM, CVS, CVP) and the
 	  CS-Voice DAI. Used on SM8250 phones where modem voice is routed
-	  through the ADSP (e.g. realme GT Neo 3T / RMX3371).
+	  through the ADSP (e.g. realme GT Neo 3T / spartan).
 
 config SND_SOC_QDSP6
 	tristate "SoC ALSA audio driver for QDSP6"

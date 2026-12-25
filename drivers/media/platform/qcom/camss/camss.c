@@ -5221,12 +5221,12 @@ static int camss_subdev_notifier_bound(struct v4l2_async_notifier *async,
 	subdev->host_priv = csiphy;
 
 	/*
-	 * Each RMX3371 sensor has its own PHY and a direct source pad.
+	 * Each spartan sensor has its own PHY and a direct source pad.
 	 * A missing optional camera must not hold up the other links.
 	 * The async core has already registered this subdevice. Existing
 	 * devnodes are skipped by v4l2_device_register_subdev_nodes().
 	 */
-	if (!of_machine_is_compatible("realme,rmx3371"))
+	if (!of_machine_is_compatible("realme,spartan"))
 		return 0;
 
 	ret = camss_link_external_sensor(camss, subdev);
@@ -5243,7 +5243,7 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
 	struct v4l2_subdev *sd;
 	int ret;
 
-	if (of_machine_is_compatible("realme,rmx3371"))
+	if (of_machine_is_compatible("realme,spartan"))
 		return v4l2_device_register_subdev_nodes(&camss->v4l2_dev);
 
 	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {

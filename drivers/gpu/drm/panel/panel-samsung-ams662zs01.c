@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Samsung AMS662ZS01 6.62" 1080x2400 DSC command mode AMOLED panel,
- * as found in the realme GT Neo 3T (RMX3371).
+ * as found in the realme GT Neo 3T (spartan).
  *
  * Init sequences taken from the vendor device tree
  * (dsi-panel-oplus21623-samsung-ams662zs01-1080-2400-dsc-cmd.dtsi), initial

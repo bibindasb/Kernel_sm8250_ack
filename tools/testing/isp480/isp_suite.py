@@ -1,4 +1,4 @@
-"""Automated Titan480 IFE test suite for the RMX3371 lab kernel (boot-pixfull-v4d or later).
+"""Automated Titan480 IFE test suite for the spartan lab kernel (boot-pixfull-v4d or later).
 
 Runs every recipe-level test on the phone over adb, checks each against an expected outcome
 and writes RESULTS.md plus key images into OUT. Needs: phone booted on the lab kernel,
