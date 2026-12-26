@@ -16,6 +16,7 @@ struct qrtr_mhi_dev {
 	struct mhi_device *mhi_dev;
 	struct device *dev;
 	wait_queue_head_t tx_space;
+	bool unprepared;
 };
 
 /* The device takes messages off the ring within some 100 us */
@@ -189,17 +190,21 @@ MODULE_DEVICE_TABLE(mhi, qcom_mhi_qrtr_id_table);
 static int __maybe_unused qcom_mhi_qrtr_pm_suspend_late(struct device *dev)
 {
 	struct mhi_device *mhi_dev = container_of(dev, struct mhi_device, dev);
+	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
 	enum mhi_state state;
 
 	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
 	/*
-	 * If the device is in suspend state, then no need for the
-	 * client driver to unprepare the channels.
+	 * If the device stayed in M0 (e.g. WoWLAN or no_m3) or entered M3,
+	 * the QRTR channels remain live: do not tear them down or re-announce
+	 * HELLO on resume, which triggers duplicate QMI host-cap requests.
 	 */
-	if (state == MHI_STATE_M3)
+	if (state >= MHI_STATE_M0 && state <= MHI_STATE_M3_FAST)
 		return 0;
 
+	dev_warn(dev, "unpreparing QRTR channel, mhi state=0x%x\n", state);
 	mhi_unprepare_from_transfer(mhi_dev);
+	qdev->unprepared = true;
 
 	return 0;
 }
@@ -208,16 +213,9 @@ static int __maybe_unused qcom_mhi_qrtr_pm_resume_early(struct device *dev)
 {
 	struct mhi_device *mhi_dev = container_of(dev, struct mhi_device, dev);
 	struct qrtr_mhi_dev *qdev = dev_get_drvdata(dev);
-	enum mhi_state state;
 	int rc;
 
-	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
-	/*
-	 * If the device is in suspend state, we won't unprepare channels
-	 * in suspend callback, therefore no need to prepare channels when
-	 * resume.
-	 */
-	if (state == MHI_STATE_M3)
+	if (!qdev->unprepared)
 		return 0;
 
 	rc = mhi_prepare_for_transfer(mhi_dev);
@@ -230,6 +228,7 @@ static int __maybe_unused qcom_mhi_qrtr_pm_resume_early(struct device *dev)
 	if (rc)
 		return rc;
 
+	qdev->unprepared = false;
 	qrtr_endpoint_hello(&qdev->ep);
 
 	return 0;
