@@ -161,6 +161,14 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 				if (min_rate < clock->freq[j])
 					break;
 
+			/*
+			 * The timer counts the settle time, it need not keep up
+			 * with the data. At its highest rate, 300 MHz on SM8250,
+			 * it is good for the 2.5 Gbit/s per lane of the PHY.
+			 */
+			if (j == clock->nfreqs && j && strstr(clock->name, "_timer"))
+				j--;
+
 			if (j == clock->nfreqs) {
 				dev_err(dev,
 					"Pixel clock is too high for CSIPHY\n");
