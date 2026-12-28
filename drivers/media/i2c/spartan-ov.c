@@ -9,6 +9,7 @@
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <media/v4l2-cci.h>
 #include <media/v4l2-ctrls.h>
@@ -16,6 +17,14 @@
 #include <media/v4l2-fwnode.h>
 
 #include "spartan-ov-profiles.h"
+
+static unsigned int burst = 8;
+module_param(burst, uint, 0644);
+MODULE_PARM_DESC(burst, "OV64B: registers per transfer when a table is written, 1 to 8");
+
+static unsigned int standby_ms = 10000;
+module_param(standby_ms, uint, 0644);
+MODULE_PARM_DESC(standby_ms, "OV64B: time in standby after a stream before the power goes, 0 for none");
 
 #define RMX_XCLK 24000000
 
@@ -54,7 +63,8 @@ struct rmx_sensor {
 	struct clk *clk;
 	struct regmap *map, *eeprom;
 	const struct rmx_profile *profile;
-	bool programmed;
+	bool programmed, streaming, warm;
+	ktime_t started;
 };
 
 static inline struct rmx_sensor *sensor_of(struct v4l2_subdev *sd)
@@ -103,6 +113,7 @@ static int rmx_power_off(struct device *dev)
 {
 	struct rmx_sensor *s = sensor_of(dev_get_drvdata(dev));
 
+	s->programmed = false;
 	gpiod_set_value_cansleep(s->reset, 1);
 	fsleep(1000);
 	clk_disable_unprepare(s->clk);
@@ -153,6 +164,35 @@ static int rmx_identify(struct rmx_sensor *s)
 	return variant == 0xea ? 0 : -ENODEV;
 }
 
+/*
+ * Consecutive registers of an OV64B table go out as one transfer, in table
+ * order: the sensor increments the address. One transfer per register made
+ * 2976 of them, about 0.4 s of every stream start.
+ */
+#define RMX_BURST 8	/* the CCI sends at most 11 bytes, 2 of them address */
+
+static int rmx_write_table(struct rmx_sensor *s,
+			   const struct cci_reg_sequence *table, unsigned int num)
+{
+	const unsigned int max = clamp(READ_ONCE(burst), 1U, (unsigned int)RMX_BURST);
+	unsigned int i, len;
+	u8 buf[RMX_BURST];
+	int ret;
+
+	for (i = 0; i < num; i += len) {
+		const u32 reg = CCI_REG_ADDR(table[i].reg);
+
+		for (len = 0; len < max && i + len < num &&
+		     CCI_REG_ADDR(table[i + len].reg) == reg + len; len++)
+			buf[len] = table[i + len].val;
+		ret = regmap_bulk_write(s->map, reg, buf, len);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 static int rmx_gate(struct rmx_sensor *s, bool on)
 {
 	int err = 0;
@@ -164,14 +204,10 @@ static int rmx_gate(struct rmx_sensor *s, bool on)
 	return cci_write(s->map, CCI_REG8(0xc2), on, &err);
 }
 
-static int rmx_control(struct v4l2_ctrl *ctrl)
+static int rmx_write_control(struct rmx_sensor *s, struct v4l2_ctrl *ctrl)
 {
-	struct rmx_sensor *s = container_of(ctrl->handler, struct rmx_sensor, ctrls);
 	int err = 0;
 
-	/* Controls and stream changes share the subdev state lock. */
-	if (!s->programmed)
-		return 0;
 	if (s->profile->main) {
 		switch (ctrl->id) {
 		case V4L2_CID_EXPOSURE:
@@ -198,6 +234,31 @@ static int rmx_control(struct v4l2_ctrl *ctrl)
 	return cci_write(s->map, CCI_REG8(0xfe), 2, &err);
 }
 
+static int rmx_control(struct v4l2_ctrl *ctrl)
+{
+	struct rmx_sensor *s = container_of(ctrl->handler, struct rmx_sensor, ctrls);
+	int ret;
+
+	/*
+	 * Controls and stream changes share the subdev state lock. Without a
+	 * stream the value is kept, and written when the next one starts.
+	 */
+	if (!s->programmed || pm_runtime_get_if_in_use(s->sd.dev) <= 0)
+		return 0;
+	ret = rmx_write_control(s, ctrl);
+	pm_runtime_put(s->sd.dev);
+	return ret;
+}
+
+/* Whether the OV64B kept its registers in standby (output size 4624x3468). */
+static bool rmx_retained(struct rmx_sensor *s)
+{
+	u64 size = 0;
+
+	return s->profile->main && s->programmed &&
+	       !cci_read(s->map, CCI_REG32(0x3808), &size, NULL) && size == 0x12100d8c;
+}
+
 static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 		      u32 pad, u64 streams)
 {
@@ -207,6 +268,10 @@ static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 	ret = pm_runtime_resume_and_get(sd->dev);
 	if (ret < 0)
 		return ret;
+	s->warm = rmx_retained(s);
+	if (s->warm)
+		goto start;
+	s->programmed = false;
 	ret = rmx_identify(s);
 	if (ret)
 		goto power_down;
@@ -216,11 +281,11 @@ static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 		if (ret)
 			goto power_down;
 		fsleep(5000);
-		ret = cci_multi_reg_write(s->map, ov64_init + 1,
-					  ARRAY_SIZE(ov64_init) - 1, NULL);
+		ret = rmx_write_table(s, ov64_init + 1,
+				      ARRAY_SIZE(ov64_init) - 1);
 		if (!ret)
-			ret = cci_multi_reg_write(s->map, ov64_mode,
-						  ARRAY_SIZE(ov64_mode), NULL);
+			ret = rmx_write_table(s, ov64_mode,
+					      ARRAY_SIZE(ov64_mode));
 	} else {
 		ret = cci_multi_reg_write(s->map, ov02_mode,
 					  ARRAY_SIZE(ov02_mode), NULL);
@@ -228,11 +293,15 @@ static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 	if (ret)
 		goto power_down;
 	s->programmed = true;
+start:
 	ret = __v4l2_ctrl_handler_setup(&s->ctrls);
 	if (!ret)
 		ret = rmx_gate(s, true);
-	if (!ret)
+	if (!ret) {
+		s->streaming = true;
+		s->started = ktime_get();
 		return 0;
+	}
 	s->programmed = false;
 power_down:
 	pm_runtime_put_sync_suspend(sd->dev);
@@ -245,6 +314,21 @@ static int rmx_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 	struct rmx_sensor *s = sensor_of(sd);
 	int ret = rmx_gate(s, false);
 
+	s->streaming = false;
+	/*
+	 * Going to the ultrawide lens and back takes seconds: wait in standby,
+	 * where the registers keep their values, before the power goes and all
+	 * of them have to be written again. Not after a short stream that began
+	 * from standby: if the sensor gave no frames, the next start has to be
+	 * a full one.
+	 */
+	if (s->profile->main && !ret && READ_ONCE(standby_ms) &&
+	    !(s->warm && ktime_ms_delta(ktime_get(), s->started) < 5000)) {
+		pm_runtime_set_autosuspend_delay(sd->dev, READ_ONCE(standby_ms));
+		pm_runtime_mark_last_busy(sd->dev);
+		pm_runtime_put_autosuspend(sd->dev);
+		return 0;
+	}
 	s->programmed = false;
 	if (ret)
 		dev_warn(sd->dev, "standby failed (%d), asserting reset\n", ret);
@@ -456,6 +540,8 @@ static int rmx_probe(struct i2c_client *client)
 	if (ret)
 		goto free_entity;
 	pm_runtime_set_suspended(dev);
+	if (p->main)
+		pm_runtime_use_autosuspend(dev);
 	pm_runtime_enable(dev);
 	ret = v4l2_async_register_subdev_sensor(&s->sd);
 	if (!ret) {
@@ -464,6 +550,7 @@ static int rmx_probe(struct i2c_client *client)
 		return 0;
 	}
 	pm_runtime_disable(dev);
+	pm_runtime_dont_use_autosuspend(dev);
 	v4l2_subdev_cleanup(&s->sd);
 free_entity:
 	media_entity_cleanup(&s->sd.entity);
@@ -479,6 +566,7 @@ static void rmx_remove(struct i2c_client *client)
 
 	v4l2_async_unregister_subdev(sd);
 	pm_runtime_disable(dev);
+	pm_runtime_dont_use_autosuspend(dev);
 	if (!pm_runtime_status_suspended(dev))
 		rmx_power_off(dev);
 	pm_runtime_set_suspended(dev);
@@ -487,7 +575,23 @@ static void rmx_remove(struct i2c_client *client)
 	v4l2_ctrl_handler_free(sd->ctrl_handler);
 }
 
+/* Standby must not hold the rails and MCLK through a system suspend. */
+static int rmx_system_suspend(struct device *dev)
+{
+	struct rmx_sensor *s = sensor_of(dev_get_drvdata(dev));
+
+	return s->streaming ? 0 : pm_runtime_force_suspend(dev);
+}
+
+static int rmx_system_resume(struct device *dev)
+{
+	struct rmx_sensor *s = sensor_of(dev_get_drvdata(dev));
+
+	return s->streaming ? 0 : pm_runtime_force_resume(dev);
+}
+
 static const struct dev_pm_ops rmx_pm = {
+	SET_SYSTEM_SLEEP_PM_OPS(rmx_system_suspend, rmx_system_resume)
 	SET_RUNTIME_PM_OPS(rmx_power_off, rmx_power_on, NULL)
 };
 
