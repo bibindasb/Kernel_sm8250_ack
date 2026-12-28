@@ -295,8 +295,8 @@ static int iris_venc_s_fmt_input(struct iris_inst *inst, struct v4l2_format *f)
 	    f->fmt.pix_mp.height != inst->crop.height) {
 		inst->crop.top = 0;
 		inst->crop.left = 0;
-		inst->crop.width = fmt->fmt.pix_mp.width;
-		inst->crop.height = fmt->fmt.pix_mp.height;
+		inst->crop.width = inst->enc_raw_width;
+		inst->crop.height = inst->enc_raw_height;
 
 		iris_venc_s_fmt_output(inst, output_fmt);
 	}
@@ -363,6 +363,14 @@ int iris_venc_s_selection(struct iris_inst *inst, struct v4l2_selection *s)
 		    s->r.height > inst->fmt_src->fmt.pix_mp.height)
 			return -EINVAL;
 
+		if (!s->r.width || !s->r.height)
+			return -EINVAL;
+
+		s->r.width = ALIGN(s->r.width, 2);
+		s->r.height = ALIGN(s->r.height, 2);
+
+		inst->enc_scale_width = s->r.width;
+		inst->enc_scale_height = s->r.height;
 		inst->crop.left = s->r.left;
 		inst->crop.top = s->r.top;
 		inst->crop.width = s->r.width;
@@ -414,10 +422,14 @@ int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 		goto reset_rate;
 	}
 
-	if (is_frame_rate)
+	if (is_frame_rate) {
 		inst->frame_rate = fps;
-	else
+	} else {
 		inst->operating_rate = fps;
+		/* Also the coded frame interval, until the client sets it on CAPTURE */
+		if (!vb2_is_streaming(src_q) && !vb2_is_streaming(dst_q))
+			inst->frame_rate = min(fps, caps->max_frame_rate);
+	}
 
 	if ((s_parm->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE && vb2_is_streaming(src_q)) ||
 	    (s_parm->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE && vb2_is_streaming(dst_q))) {

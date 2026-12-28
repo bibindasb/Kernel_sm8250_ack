@@ -3,6 +3,8 @@
  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/math64.h>
+
 #include "iris_hfi_gen1.h"
 #include "iris_hfi_gen1_defines.h"
 #include "iris_instance.h"
@@ -290,6 +292,7 @@ static int iris_hfi_gen1_queue_input_buffer(struct iris_inst *inst, struct iris_
 {
 	struct hfi_session_empty_buffer_compressed_pkt com_ip_pkt;
 	struct hfi_session_empty_buffer_uncompressed_pkt uncom_ip_pkt;
+	u64 ts_us;
 
 	if (inst->domain == DECODER) {
 		com_ip_pkt.shdr.hdr.size = sizeof(struct hfi_session_empty_buffer_compressed_pkt);
@@ -308,12 +311,15 @@ static int iris_hfi_gen1_queue_input_buffer(struct iris_inst *inst, struct iris_
 		return iris_hfi_queue_cmd_write(inst->core, &com_ip_pkt,
 						com_ip_pkt.shdr.hdr.size);
 	} else {
+		/* The rate control takes the frame duration from this and expects microseconds */
+		ts_us = div_u64(buf->timestamp, NSEC_PER_USEC);
+
 		uncom_ip_pkt.shdr.hdr.size =
 			sizeof(struct hfi_session_empty_buffer_uncompressed_pkt);
 		uncom_ip_pkt.shdr.hdr.pkt_type = HFI_CMD_SESSION_EMPTY_BUFFER;
 		uncom_ip_pkt.shdr.session_id = inst->session_id;
-		uncom_ip_pkt.time_stamp_hi = upper_32_bits(buf->timestamp);
-		uncom_ip_pkt.time_stamp_lo = lower_32_bits(buf->timestamp);
+		uncom_ip_pkt.time_stamp_hi = upper_32_bits(ts_us);
+		uncom_ip_pkt.time_stamp_lo = lower_32_bits(ts_us);
 		uncom_ip_pkt.view_id = 0;
 		uncom_ip_pkt.flags = buf->flags;
 		uncom_ip_pkt.mark_target = 0;
@@ -810,8 +816,17 @@ static int iris_hfi_gen1_set_resolution(struct iris_inst *inst, u32 plane)
 
 	if (!iris_drc_pending(inst) && !(inst->sub_state & IRIS_INST_SUB_FIRST_IPSC)) {
 		fs.buffer_type = HFI_BUFFER_INPUT;
-		fs.width = inst->fmt_src->fmt.pix_mp.width;
-		fs.height = inst->fmt_src->fmt.pix_mp.height;
+		if (inst->domain == ENCODER) {
+			/*
+			 * The visible size: the firmware aligns the planes by
+			 * itself, and writes the cropping into the stream.
+			 */
+			fs.width = inst->crop.width;
+			fs.height = inst->crop.height;
+		} else {
+			fs.width = inst->fmt_src->fmt.pix_mp.width;
+			fs.height = inst->fmt_src->fmt.pix_mp.height;
+		}
 
 		ret = hfi_gen1_set_property(inst, ptype, &fs, sizeof(fs));
 		if (ret)
@@ -822,8 +837,13 @@ static int iris_hfi_gen1_set_resolution(struct iris_inst *inst, u32 plane)
 	else
 		fs.buffer_type = HFI_BUFFER_OUTPUT;
 
-	fs.width = inst->fmt_dst->fmt.pix_mp.width;
-	fs.height = inst->fmt_dst->fmt.pix_mp.height;
+	if (inst->domain == ENCODER) {
+		fs.width = inst->enc_scale_width;
+		fs.height = inst->enc_scale_height;
+	} else {
+		fs.width = inst->fmt_dst->fmt.pix_mp.width;
+		fs.height = inst->fmt_dst->fmt.pix_mp.height;
+	}
 
 	return hfi_gen1_set_property(inst, ptype, &fs, sizeof(fs));
 }

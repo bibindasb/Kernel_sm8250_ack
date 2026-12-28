@@ -386,6 +386,19 @@ error:
 	dev_err(inst->core->dev, "error in etb done\n");
 }
 
+/* The encoder gets its timestamps in microseconds, the client gets the exact ones back */
+static u64 iris_hfi_gen1_enc_timestamp_ns(struct iris_inst *inst, u64 timestamp_us)
+{
+	u32 i;
+
+	for (i = 0; i < ARRAY_SIZE(inst->tss); i++) {
+		if (inst->tss[i].ts_us == timestamp_us)
+			return inst->tss[i].ts_ns;
+	}
+
+	return timestamp_us * NSEC_PER_USEC;
+}
+
 static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
 {
 	struct hfi_msg_session_fbd_uncompressed_plane0_pkt *uncom_pkt = packet;
@@ -486,6 +499,8 @@ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
 	if (filled_len) {
 		timestamp_us = timestamp_hi;
 		timestamp_us = (timestamp_us << 32) | timestamp_lo;
+		if (inst->domain == ENCODER)
+			timestamp_us = iris_hfi_gen1_enc_timestamp_ns(inst, timestamp_us);
 	} else {
 		if (inst->domain == DECODER && uncom_pkt->stream_id == 1 &&
 		    !inst->last_buffer_dequeued) {

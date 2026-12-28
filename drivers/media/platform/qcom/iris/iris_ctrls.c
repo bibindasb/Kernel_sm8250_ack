@@ -585,18 +585,49 @@ int iris_set_level(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id
 					     &hfi_value, sizeof(u32));
 }
 
+static u32 iris_h264_profile_gen1(u32 profile)
+{
+	switch (profile) {
+	case V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE:
+		return HFI_GEN1_H264_PROFILE_BASELINE;
+	case V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE:
+		return HFI_GEN1_H264_PROFILE_CONSTRAINED_BASE;
+	case V4L2_MPEG_VIDEO_H264_PROFILE_MAIN:
+		return HFI_GEN1_H264_PROFILE_MAIN;
+	case V4L2_MPEG_VIDEO_H264_PROFILE_STEREO_HIGH:
+		return HFI_GEN1_H264_PROFILE_STEREO_HIGH;
+	case V4L2_MPEG_VIDEO_H264_PROFILE_MULTIVIEW_HIGH:
+		return HFI_GEN1_H264_PROFILE_MULTIVIEW_HIGH;
+	default:
+		return HFI_GEN1_H264_PROFILE_HIGH;
+	}
+}
+
+static u32 iris_hevc_profile_gen1(u32 profile)
+{
+	switch (profile) {
+	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE:
+		return HFI_GEN1_HEVC_PROFILE_MAIN_STILL_PIC;
+	case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10:
+		return HFI_GEN1_HEVC_PROFILE_MAIN10;
+	default:
+		return HFI_GEN1_HEVC_PROFILE_MAIN;
+	}
+}
+
 int iris_set_profile_level_gen1(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
 {
 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
 	u32 hfi_id = inst->fw_caps[cap_id].hfi_id;
 	struct hfi_profile_level pl;
 
+	/* The levels have the order of V4L2, with one bit each */
 	if (inst->codec == V4L2_PIX_FMT_H264) {
-		pl.profile = inst->fw_caps[PROFILE_H264].value;
-		pl.level = inst->fw_caps[LEVEL_H264].value;
+		pl.profile = iris_h264_profile_gen1(inst->fw_caps[PROFILE_H264].value);
+		pl.level = BIT(inst->fw_caps[LEVEL_H264].value);
 	} else {
-		pl.profile = inst->fw_caps[PROFILE_HEVC].value;
-		pl.level = inst->fw_caps[LEVEL_HEVC].value;
+		pl.profile = iris_hevc_profile_gen1(inst->fw_caps[PROFILE_HEVC].value);
+		pl.level = BIT(inst->fw_caps[LEVEL_HEVC].value);
 	}
 
 	return hfi_ops->session_set_property(inst, hfi_id,
