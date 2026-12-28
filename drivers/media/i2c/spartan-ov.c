@@ -28,10 +28,31 @@ MODULE_PARM_DESC(standby_ms, "OV64B: time in standby after a stream before the p
 
 #define RMX_XCLK 24000000
 
+/*
+ * OV64B timing. Every mode counts its line length in clocks of 115.2 MHz.
+ * With 8 pixels to a clock all line lengths come out whole.
+ */
+#define OV64_CLK	115200000
+#define OV64_PPC	8
+#define OV64_PIXEL_RATE	(OV64_PPC * OV64_CLK)
+#define OV64_MAX_VTS	0xffff
+#define OV64_EXP_MARGIN	38	/* lines between the exposure and the frame length */
+
+struct rmx_mode {
+	u32 width, height;
+	u32 hts, vts;		/* line length in clocks, frame length in lines */
+	u32 min_vblank;
+	u32 link;		/* index of the link frequency */
+	const struct cci_reg_sequence *regs;
+	unsigned int num_regs;
+};
+
 struct rmx_profile {
 	const char *name;
-	unsigned int addr, width, height, lanes;
-	s64 link_freq;
+	unsigned int addr, lanes;
+	const struct rmx_mode *modes;	/* the first is the default */
+	const s64 *link_freqs;		/* the first is the one in the device tree */
+	u8 num_modes, num_link_freqs;
 	u32 pixel_rate;
 	const char *supplies[4];
 	u8 delay_ms[4];
@@ -39,17 +60,66 @@ struct rmx_profile {
 	bool main;
 };
 
+static const s64 ov64_link_freqs[] = { 849600000, 902400000, 1149600000 };
+
+/*
+ * All modes are centred on the same point of the pixel array, and their tables
+ * set the same registers: one can be loaded over another. 4624x2600 is
+ * 4624x3468 without its first and last 434 lines, 4000x2256 is a crop of that.
+ */
+static const struct rmx_mode ov64_modes[] = {
+	{
+		/* 30 frames/s */
+		.width = 4624, .height = 3468, .hts = 936, .vts = 4102,
+		.min_vblank = 634, .link = 0,
+		.regs = ov64_mode, .num_regs = ARRAY_SIZE(ov64_mode),
+	}, {
+		/* 59.6 frames/s, 60 with the shortest blanking */
+		.width = 4624, .height = 2600, .hts = 696, .vts = 2777,
+		.min_vblank = 158, .link = 2,
+		.regs = ov64_mode_4624x2600,
+		.num_regs = ARRAY_SIZE(ov64_mode_4624x2600),
+	}, {
+		/* 60 frames/s */
+		.width = 4000, .height = 2256, .hts = 792, .vts = 2424,
+		.min_vblank = 168, .link = 1,
+		.regs = ov64_mode_4000x2256,
+		.num_regs = ARRAY_SIZE(ov64_mode_4000x2256),
+	}, {
+		/* 120 frames/s, the field of view of 4624x2600 binned 2x2 */
+		.width = 2304, .height = 1296, .hts = 504, .vts = 1904,
+		.min_vblank = 608, .link = 0,
+		.regs = ov64_mode_2304x1296,
+		.num_regs = ARRAY_SIZE(ov64_mode_2304x1296),
+	},
+};
+
 static const struct rmx_profile qtech = {
-	.name = "ov64b", .addr = 0x36, .width = 4624, .height = 3468,
-	.lanes = 4, .link_freq = 849600000, .pixel_rate = 679680000,
+	.name = "ov64b", .addr = 0x36, .lanes = 4,
+	.modes = ov64_modes, .num_modes = ARRAY_SIZE(ov64_modes),
+	.link_freqs = ov64_link_freqs,
+	.num_link_freqs = ARRAY_SIZE(ov64_link_freqs),
+	.pixel_rate = OV64_PIXEL_RATE,
 	.supplies = { "avdd", "afvdd", "dvdd", "dovdd" },
 	.delay_ms = { 2, 0, 2, 2 }, .nrails = 4,
 	.clk_delay = 3, .reset_delay = 4, .main = true,
 };
 
+static const s64 ov02_link_freqs[] = { 330000000 };
+
+static const struct rmx_mode ov02_modes[] = {
+	{
+		.width = 1600, .height = 1200,
+		.regs = ov02_mode, .num_regs = ARRAY_SIZE(ov02_mode),
+	},
+};
+
 static const struct rmx_profile shine = {
-	.name = "ov02b10", .addr = 0x3d, .width = 1600, .height = 1200,
-	.lanes = 1, .link_freq = 330000000, .pixel_rate = 66000000,
+	.name = "ov02b10", .addr = 0x3d, .lanes = 1,
+	.modes = ov02_modes, .num_modes = ARRAY_SIZE(ov02_modes),
+	.link_freqs = ov02_link_freqs,
+	.num_link_freqs = ARRAY_SIZE(ov02_link_freqs),
+	.pixel_rate = 66000000,
 	.supplies = { "dovdd", "avdd" }, .delay_ms = { 1, 1 },
 	.nrails = 2, .clk_delay = 1, .reset_delay = 9,
 };
@@ -58,13 +128,16 @@ struct rmx_sensor {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 	struct v4l2_ctrl_handler ctrls;
+	struct v4l2_ctrl *link, *hblank, *vblank, *exposure;	/* OV64B only */
 	struct regulator *rails[4];
 	struct gpio_desc *reset;
 	struct clk *clk;
 	struct regmap *map, *eeprom;
 	const struct rmx_profile *profile;
-	bool programmed, streaming, warm;
-	ktime_t started;
+	const struct rmx_mode *mode;	/* the active format */
+	const struct rmx_mode *loaded;	/* what the registers hold, or NULL */
+	bool streaming, warm;
+	ktime_t started, idle;
 };
 
 static inline struct rmx_sensor *sensor_of(struct v4l2_subdev *sd)
@@ -113,7 +186,7 @@ static int rmx_power_off(struct device *dev)
 {
 	struct rmx_sensor *s = sensor_of(dev_get_drvdata(dev));
 
-	s->programmed = false;
+	s->loaded = NULL;
 	gpiod_set_value_cansleep(s->reset, 1);
 	fsleep(1000);
 	clk_disable_unprepare(s->clk);
@@ -214,6 +287,9 @@ static int rmx_write_control(struct rmx_sensor *s, struct v4l2_ctrl *ctrl)
 			return cci_write(s->map, CCI_REG16(0x3501), ctrl->val, NULL);
 		case V4L2_CID_ANALOGUE_GAIN:
 			return cci_write(s->map, CCI_REG16(0x3508), ctrl->val, NULL);
+		case V4L2_CID_VBLANK:
+			return cci_write(s->map, CCI_REG16(0x380e),
+					 s->mode->height + ctrl->val, NULL);
 		default:
 			return -EINVAL;
 		}
@@ -234,29 +310,91 @@ static int rmx_write_control(struct rmx_sensor *s, struct v4l2_ctrl *ctrl)
 	return cci_write(s->map, CCI_REG8(0xfe), 2, &err);
 }
 
+/* The exposure has to fit into a frame of this many lines. */
+static int rmx_limit_exposure(struct rmx_sensor *s, u32 vts)
+{
+	return __v4l2_ctrl_modify_range(s->exposure, 4, vts - OV64_EXP_MARGIN, 1,
+					vts - OV64_EXP_MARGIN);
+}
+
 static int rmx_control(struct v4l2_ctrl *ctrl)
 {
 	struct rmx_sensor *s = container_of(ctrl->handler, struct rmx_sensor, ctrls);
 	int ret;
 
+	/* A longer exposure than the new frame allows is cut first. */
+	if (ctrl->id == V4L2_CID_VBLANK) {
+		ret = rmx_limit_exposure(s, s->mode->height + ctrl->val);
+		if (ret)
+			return ret;
+	}
 	/*
 	 * Controls and stream changes share the subdev state lock. Without a
 	 * stream the value is kept, and written when the next one starts.
 	 */
-	if (!s->programmed || pm_runtime_get_if_in_use(s->sd.dev) <= 0)
+	if (!s->loaded || pm_runtime_get_if_in_use(s->sd.dev) <= 0)
 		return 0;
 	ret = rmx_write_control(s, ctrl);
 	pm_runtime_put(s->sd.dev);
 	return ret;
 }
 
-/* Whether the OV64B kept its registers in standby (output size 4624x3468). */
+/* Whether the OV64B kept its registers in standby: look at the output size. */
 static bool rmx_retained(struct rmx_sensor *s)
 {
+	const struct rmx_mode *m = s->loaded;
 	u64 size = 0;
 
-	return s->profile->main && s->programmed &&
-	       !cci_read(s->map, CCI_REG32(0x3808), &size, NULL) && size == 0x12100d8c;
+	return s->profile->main && m &&
+	       !cci_read(s->map, CCI_REG32(0x3808), &size, NULL) &&
+	       size == (m->width << 16 | m->height);
+}
+
+/* Bring the registers from whatever they hold to the active mode. */
+static int rmx_load(struct rmx_sensor *s)
+{
+	const struct rmx_mode *m = s->mode;
+	int ret;
+
+	if (s->loaded == m)
+		return 0;
+
+	if (s->loaded) {
+		/*
+		 * Another mode, from standby. Its table is enough, but it sets
+		 * the PLLs too: let the last frame of the old mode end first.
+		 */
+		s64 left = ktime_us_delta(s->idle, ktime_get());
+
+		if (left > 0)
+			fsleep(left);
+	} else {
+		ret = rmx_identify(s);
+		if (ret)
+			return ret;
+	}
+	if (!s->profile->main) {
+		ret = cci_multi_reg_write(s->map, m->regs, m->num_regs, NULL);
+		if (!ret)
+			s->loaded = m;
+		return ret;
+	}
+	if (!s->loaded) {
+		/* Isolate software reset from the remaining writes. */
+		ret = cci_multi_reg_write(s->map, ov64_init, 1, NULL);
+		if (ret)
+			return ret;
+		fsleep(5000);
+		ret = rmx_write_table(s, ov64_init + 1,
+				      ARRAY_SIZE(ov64_init) - 1);
+		if (ret)
+			return ret;
+	}
+	s->loaded = NULL;
+	ret = rmx_write_table(s, m->regs, m->num_regs);
+	if (!ret)
+		s->loaded = m;
+	return ret;
 }
 
 static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
@@ -269,32 +407,11 @@ static int rmx_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 	if (ret < 0)
 		return ret;
 	s->warm = rmx_retained(s);
-	if (s->warm)
-		goto start;
-	s->programmed = false;
-	ret = rmx_identify(s);
-	if (ret)
-		goto power_down;
-	if (s->profile->main) {
-		/* Isolate software reset from the remaining writes. */
-		ret = cci_multi_reg_write(s->map, ov64_init, 1, NULL);
-		if (ret)
-			goto power_down;
-		fsleep(5000);
-		ret = rmx_write_table(s, ov64_init + 1,
-				      ARRAY_SIZE(ov64_init) - 1);
-		if (!ret)
-			ret = rmx_write_table(s, ov64_mode,
-					      ARRAY_SIZE(ov64_mode));
-	} else {
-		ret = cci_multi_reg_write(s->map, ov02_mode,
-					  ARRAY_SIZE(ov02_mode), NULL);
-	}
-	if (ret)
-		goto power_down;
-	s->programmed = true;
-start:
-	ret = __v4l2_ctrl_handler_setup(&s->ctrls);
+	if (!s->warm)
+		s->loaded = NULL;
+	ret = rmx_load(s);
+	if (!ret)
+		ret = __v4l2_ctrl_handler_setup(&s->ctrls);
 	if (!ret)
 		ret = rmx_gate(s, true);
 	if (!ret) {
@@ -302,8 +419,7 @@ start:
 		s->started = ktime_get();
 		return 0;
 	}
-	s->programmed = false;
-power_down:
+	s->loaded = NULL;
 	pm_runtime_put_sync_suspend(sd->dev);
 	return ret;
 }
@@ -315,6 +431,11 @@ static int rmx_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 	int ret = rmx_gate(s, false);
 
 	s->streaming = false;
+	if (s->profile->main)
+		s->idle = ktime_add_us(ktime_get(),
+				       div_u64(1000000ULL * s->mode->hts *
+					       (s->mode->height + s->vblank->cur.val),
+					       OV64_CLK));
 	/*
 	 * Going to the ultrawide lens and back takes seconds: wait in standby,
 	 * where the registers keep their values, before the power goes and all
@@ -329,7 +450,7 @@ static int rmx_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 		pm_runtime_put_autosuspend(sd->dev);
 		return 0;
 	}
-	s->programmed = false;
+	s->loaded = NULL;
 	if (ret)
 		dev_warn(sd->dev, "standby failed (%d), asserting reset\n", ret);
 	pm_runtime_put_sync_suspend(sd->dev);
@@ -350,23 +471,79 @@ static int rmx_enum_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state
 {
 	const struct rmx_profile *p = sensor_of(sd)->profile;
 
-	if (size->index || size->pad || size->code != MEDIA_BUS_FMT_SBGGR10_1X10)
+	if (size->index >= p->num_modes || size->pad ||
+	    size->code != MEDIA_BUS_FMT_SBGGR10_1X10)
 		return -EINVAL;
-	size->min_width = size->max_width = p->width;
-	size->min_height = size->max_height = p->height;
+	size->min_width = size->max_width = p->modes[size->index].width;
+	size->min_height = size->max_height = p->modes[size->index].height;
 	return 0;
+}
+
+/* The frame interval with the default blanking. */
+static int rmx_enum_interval(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+			     struct v4l2_subdev_frame_interval_enum *fie)
+{
+	const struct rmx_profile *p = sensor_of(sd)->profile;
+	unsigned int i;
+
+	if (fie->index || fie->pad || fie->code != MEDIA_BUS_FMT_SBGGR10_1X10)
+		return -EINVAL;
+	for (i = 0; i < p->num_modes; i++) {
+		const struct rmx_mode *m = &p->modes[i];
+
+		if (!m->hts || m->width != fie->width || m->height != fie->height)
+			continue;
+		fie->interval.numerator = m->hts * m->vts;
+		fie->interval.denominator = OV64_CLK;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+/* Link frequency, blanking and exposure limits of a mode, blanking at default. */
+static int rmx_set_mode(struct rmx_sensor *s, const struct rmx_mode *m)
+{
+	const u32 hblank = OV64_PPC * m->hts - m->width;
+	const u32 vblank = m->vts - m->height;
+	int ret;
+
+	s->mode = m;
+	if (!s->profile->main)
+		return 0;
+	ret = __v4l2_ctrl_s_ctrl(s->link, m->link);
+	if (!ret)
+		ret = __v4l2_ctrl_modify_range(s->hblank, hblank, hblank, 1, hblank);
+	if (!ret)
+		ret = __v4l2_ctrl_modify_range(s->vblank, m->min_vblank,
+					       OV64_MAX_VTS - m->height, 1, vblank);
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(s->vblank, vblank);
+	/* Not left to the blanking: its number may be the same in both modes. */
+	return ret ?: rmx_limit_exposure(s, m->vts);
 }
 
 static int rmx_format(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 		      struct v4l2_subdev_format *fmt)
 {
-	const struct rmx_profile *p = sensor_of(sd)->profile;
+	struct rmx_sensor *s = sensor_of(sd);
+	const struct rmx_profile *p = s->profile;
+	const struct rmx_mode *m;
+	int ret;
 
 	if (fmt->pad || fmt->stream)
 		return -EINVAL;
+	m = v4l2_find_nearest_size(p->modes, p->num_modes, width, height,
+				   fmt->format.width, fmt->format.height);
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && m != s->mode) {
+		if (s->streaming)
+			return -EBUSY;
+		ret = rmx_set_mode(s, m);
+		if (ret)
+			return ret;
+	}
 	fmt->format = (struct v4l2_mbus_framefmt) {
-		.width = p->width,
-		.height = p->height,
+		.width = m->width,
+		.height = m->height,
 		.code = MEDIA_BUS_FMT_SBGGR10_1X10,
 		.field = V4L2_FIELD_NONE,
 		.colorspace = V4L2_COLORSPACE_RAW,
@@ -379,7 +556,11 @@ static int rmx_format(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 
 static int rmx_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
 {
-	struct v4l2_subdev_format fmt = {};
+	const struct rmx_mode *m = &sensor_of(sd)->profile->modes[0];
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_TRY,
+		.format = { .width = m->width, .height = m->height },
+	};
 
 	return rmx_format(sd, state, &fmt);
 }
@@ -389,6 +570,7 @@ static const struct v4l2_subdev_pad_ops pad_ops = {
 	.set_fmt = rmx_format,
 	.enum_mbus_code = rmx_enum_code,
 	.enum_frame_size = rmx_enum_size,
+	.enum_frame_interval = rmx_enum_interval,
 	.enable_streams = rmx_enable,
 	.disable_streams = rmx_disable,
 };
@@ -429,7 +611,7 @@ static int rmx_parse_bus(struct device *dev, const struct rmx_profile *p)
 		return ret;
 	if (bus.bus.mipi_csi2.num_data_lanes != p->lanes ||
 	    bus.nr_of_link_frequencies != 1 ||
-	    bus.link_frequencies[0] != p->link_freq)
+	    bus.link_frequencies[0] != p->link_freqs[0])
 		ret = -EINVAL;
 	v4l2_fwnode_endpoint_free(&bus);
 	return ret;
@@ -439,6 +621,7 @@ static int rmx_controls(struct rmx_sensor *s)
 {
 	struct v4l2_ctrl_handler *h = &s->ctrls;
 	const struct rmx_profile *p = s->profile;
+	const struct rmx_mode *m = s->mode;
 	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *c;
 	int ret;
@@ -446,18 +629,36 @@ static int rmx_controls(struct rmx_sensor *s)
 	ret = v4l2_fwnode_device_parse(s->sd.dev, &props);
 	if (ret)
 		return ret;
-	ret = v4l2_ctrl_handler_init(h, 6);
+	ret = v4l2_ctrl_handler_init(h, 8);
 	if (ret)
 		return ret;
-	c = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ, 0, 0, &p->link_freq);
+	c = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ,
+				   p->num_link_freqs - 1, 0, p->link_freqs);
+	s->link = c;
 	if (c)
 		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE,
 			      p->pixel_rate, p->pixel_rate, 1, p->pixel_rate);
 	if (c)
 		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	v4l2_ctrl_new_std(h, &control_ops, V4L2_CID_EXPOSURE, 4,
-			  p->main ? 4064 : 1200, 1, p->main ? 0xfe0 : 0x21a);
+	if (p->main) {
+		const u32 hblank = OV64_PPC * m->hts - m->width;
+
+		c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK,
+				      hblank, hblank, 1, hblank);
+		s->hblank = c;
+		if (c)
+			c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+		s->vblank = v4l2_ctrl_new_std(h, &control_ops, V4L2_CID_VBLANK,
+					      m->min_vblank, OV64_MAX_VTS - m->height,
+					      1, m->vts - m->height);
+		s->exposure = v4l2_ctrl_new_std(h, &control_ops, V4L2_CID_EXPOSURE, 4,
+						m->vts - OV64_EXP_MARGIN, 1,
+						m->vts - OV64_EXP_MARGIN);
+	} else {
+		v4l2_ctrl_new_std(h, &control_ops, V4L2_CID_EXPOSURE, 4, 1200, 1,
+				  0x21a);
+	}
 	v4l2_ctrl_new_std(h, &control_ops, V4L2_CID_ANALOGUE_GAIN,
 			  p->main ? 256 : 16, p->main ? 3840 : 240,
 			  1, p->main ? 2048 : 16);
@@ -489,6 +690,7 @@ static int rmx_probe(struct i2c_client *client)
 	if (!s)
 		return -ENOMEM;
 	s->profile = p;
+	s->mode = &p->modes[0];
 	v4l2_i2c_subdev_init(&s->sd, client, &subdev_ops);
 	v4l2_i2c_subdev_set_name(&s->sd, client, p->name, NULL);
 	s->map = devm_cci_regmap_init_i2c(client, p->main ? 16 : 8);
@@ -546,7 +748,7 @@ static int rmx_probe(struct i2c_client *client)
 	ret = v4l2_async_register_subdev_sensor(&s->sd);
 	if (!ret) {
 		dev_info(dev, "%s detected, %ux%u RAW10\n", p->name,
-			 p->width, p->height);
+			 p->modes[0].width, p->modes[0].height);
 		return 0;
 	}
 	pm_runtime_disable(dev);
