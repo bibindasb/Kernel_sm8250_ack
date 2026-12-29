@@ -414,6 +414,8 @@
 			regulator-min-microvolt = <880000>;
 			regulator-max-microvolt = <880000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			/* Reference of the CPUs' current sensors, like L12A */
+			regulator-always-on;
 		};
 
 		vreg_l6a_1p2: ldo6 {
@@ -438,6 +440,11 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			/*
+			 * Reference of the CPUs' current sensors (vendor:
+			 * isens_vref_1p8). The USB PHY is the only other user.
+			 */
+			regulator-always-on;
 		};
 
 		/* panel VCI */
@@ -851,8 +858,9 @@
 			/* IMX471 AVDD */
 			vreg_l6p_2p8: ldo6 {
 				regulator-name = "vreg_l6p_2p8";
-				regulator-min-microvolt = <2800000>;
-				regulator-max-microvolt = <2800000>;
+				/* The vendor asks for 2.9 V; steps of 8 mV from 1.504 V */
+				regulator-min-microvolt = <2896000>;
+				regulator-max-microvolt = <2904000>;
 			};
 		};
 	};
@@ -877,8 +885,9 @@
 		pinctrl-0 = <&ts_int_default &ts_reset_default>;
 		pinctrl-names = "default";
 
-		touchscreen-size-x = <1080>;
-		touchscreen-size-y = <2400>;
+		/* 1080 x 2400 pixels in steps of 1/8 */
+		touchscreen-size-x = <8640>;
+		touchscreen-size-y = <19200>;
 
 		/* Gestures while the panel is off (double tap, fingerprint area) */
 		panel = <&panel>;
