@@ -14,6 +14,7 @@
 
 #include "camss.h"
 #include "camss-vfe.h"
+#include "camss-pix-480.h"
 #include "camss-vfe-480-pix.h"
 
 #define VFE_GLOBAL_RESET_CMD		(vfe_is_lite(vfe) ? 0x0c : 0x1c)
@@ -95,11 +96,22 @@ static void vfe_global_reset(struct vfe_device *vfe)
 	writel_relaxed(GLOBAL_RESET_HW_AND_REG, vfe->base + VFE_GLOBAL_RESET_CMD);
 }
 
+/* The pixel line of a full IFE; on a Lite one the fourth line is another RDI. */
+static bool is_pix(struct vfe_device *vfe, unsigned int line)
+{
+	return vfe->pix480 && line == VFE_LINE_PIX;
+}
+
 static void vfe_wm_start(struct vfe_device *vfe, u8 wm, struct vfe_line *line)
 {
 	struct v4l2_pix_format_mplane *pix =
 		&line->video_out.active_fmt.fmt.pix_mp;
 	struct vfe480_pix_plan plan;
+
+	if (is_pix(vfe, line->id)) {
+		pix480_start(vfe);
+		return;
+	}
 
 	/* Dry run only. Keep the live RDI buffers and registers unchanged. */
 	if (!wm && pix->pixelformat == V4L2_PIX_FMT_SBGGR10P &&
@@ -137,6 +149,10 @@ static void vfe_wm_start(struct vfe_device *vfe, u8 wm, struct vfe_line *line)
 
 static void vfe_wm_stop(struct vfe_device *vfe, u8 wm)
 {
+	if (is_pix(vfe, wm)) {
+		pix480_stop(vfe);
+		return;
+	}
 	wm = RDI_WM(wm); /* map to actual WM used (from wm=RDI index) */
 	writel_relaxed(0, vfe->base + VFE_BUS_WM_CFG(wm));
 }
@@ -148,16 +164,26 @@ static void vfe_wm_update(struct vfe_device *vfe, u8 wm, u32 addr,
 	writel_relaxed(addr, vfe->base + VFE_BUS_WM_IMAGE_ADDR(wm));
 }
 
+static u32 update_bits(struct vfe_device *vfe, enum vfe_line_id line_id)
+{
+	return is_pix(vfe, line_id) ? pix480_update_bits(vfe) : REG_UPDATE_RDI(vfe, line_id);
+}
+
+static bool vfe_buf_update(struct vfe_device *vfe, struct vfe_line *line, struct camss_buffer *buf)
+{
+	return is_pix(vfe, line->id) && pix480_buffer(vfe, buf);
+}
+
 static void vfe_reg_update(struct vfe_device *vfe, enum vfe_line_id line_id)
 {
-	vfe->reg_update |= REG_UPDATE_RDI(vfe, line_id);
+	vfe->reg_update |= update_bits(vfe, line_id);
 	writel_relaxed(vfe->reg_update, vfe->base + VFE_REG_UPDATE_CMD);
 }
 
 static inline void vfe_reg_update_clear(struct vfe_device *vfe,
 					enum vfe_line_id line_id)
 {
-	vfe->reg_update &= ~REG_UPDATE_RDI(vfe, line_id);
+	vfe->reg_update &= ~update_bits(vfe, line_id);
 }
 
 static void vfe_enable_irq(struct vfe_device *vfe)
@@ -179,6 +205,10 @@ static void vfe_enable_irq(struct vfe_device *vfe)
 					| BUS_IRQ_MASK_0_COMP_DONE(vfe, RDI_COMP_GROUP(i));
 			}
 	}
+
+	if (vfe->pix480 && (vfe->line[VFE_LINE_PIX].output.state == VFE_OUTPUT_RESERVED ||
+			    vfe->line[VFE_LINE_PIX].output.state == VFE_OUTPUT_ON))
+		bus_irq_mask |= pix480_irq_mask(vfe);
 
 	writel(bus_irq_mask, vfe->base + VFE_BUS_IRQ_MASK(0));
 }
@@ -211,6 +241,14 @@ static irqreturn_t vfe_isr(int irq, void *dev)
 
 		writel_relaxed(status, vfe->base + VFE_BUS_IRQ_CLEAR(0));
 		writel_relaxed(1, vfe->base + VFE_BUS_IRQ_CLEAR_GLOBAL);
+
+		if (vfe->pix480 && vfe->line[VFE_LINE_PIX].output.state == VFE_OUTPUT_ON) {
+			if (pix480_updated(vfe, status))
+				vfe_isr_reg_update(vfe, VFE_LINE_PIX);
+			if (pix480_isr(vfe, status))
+				vfe_buf_done(vfe, VFE_LINE_PIX);
+			return IRQ_HANDLED;
+		}
 
 		for (i = 0; i < nr_rdi; i++) {
 			if (status & BUS_IRQ_MASK_0_RDI_RUP(vfe, i))
@@ -270,6 +308,8 @@ static const struct camss_video_ops vfe_video_ops_480 = {
 static void vfe_subdev_init(struct device *dev, struct vfe_device *vfe)
 {
 	vfe->video_ops = vfe_video_ops_480;
+	if (!vfe->res->is_lite)
+		vfe->pix480 = pix480_create(dev);
 }
 
 static void vfe_isr_read(struct vfe_device *vfe, u32 *value0, u32 *value1)
@@ -306,4 +346,5 @@ const struct vfe_hw_ops vfe_ops_480 = {
 	.vfe_wm_stop = vfe_wm_stop,
 	.vfe_buf_done = vfe_buf_done_480,
 	.vfe_wm_update = vfe_wm_update,
+	.vfe_buf_update = vfe_buf_update,
 };

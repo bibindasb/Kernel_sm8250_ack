@@ -593,7 +593,8 @@ static int csid_set_clock_rates(struct csid_device *csid)
 				dev_err(dev, "clk set rate failed: %d\n", ret);
 				return ret;
 			}
-		} else if (clock->nfreqs) {
+		} else if (clock->nfreqs && clk_get_rate(clock->clk) < clock->freq[0]) {
+			/* Shared with the VFE, which may already run faster. */
 			clk_set_rate(clock->clk, clock->freq[0]);
 		}
 	}

@@ -23,6 +23,7 @@
 #include <media/v4l2-subdev.h>
 
 #include "camss-vfe.h"
+#include "camss-pix-480.h"
 #include "camss.h"
 
 #define MSM_VFE_NAME "msm_vfe"
@@ -278,6 +279,22 @@ const struct camss_formats vfe_formats_rdi_845 = {
 };
 
 /* TODO: Replace with pix formats */
+static const struct camss_format_info formats_pix_480[] = {
+	{ MEDIA_BUS_FMT_SBGGR10_1X10, 10, V4L2_PIX_FMT_ISP480, 1,
+	  PER_PLANE_DATA(0, 1, 1, 1, 1, 16) },
+	{ MEDIA_BUS_FMT_SGBRG10_1X10, 10, V4L2_PIX_FMT_ISP480, 1,
+	  PER_PLANE_DATA(0, 1, 1, 1, 1, 16) },
+	{ MEDIA_BUS_FMT_SGRBG10_1X10, 10, V4L2_PIX_FMT_ISP480, 1,
+	  PER_PLANE_DATA(0, 1, 1, 1, 1, 16) },
+	{ MEDIA_BUS_FMT_SRGGB10_1X10, 10, V4L2_PIX_FMT_ISP480, 1,
+	  PER_PLANE_DATA(0, 1, 1, 1, 1, 16) },
+};
+
+const struct camss_formats vfe_formats_pix_480 = {
+	.nformats = ARRAY_SIZE(formats_pix_480),
+	.formats = formats_pix_480
+};
+
 const struct camss_formats vfe_formats_pix_845 = {
 	.nformats = ARRAY_SIZE(formats_rdi_845),
 	.formats = formats_rdi_845
@@ -442,6 +459,15 @@ u32 vfe_hw_version(struct vfe_device *vfe)
 	return hw_version;
 }
 
+static void vfe_give_buf(struct vfe_device *vfe, struct vfe_line *line,
+			 struct camss_buffer *buf)
+{
+	const struct vfe_hw_ops *ops = vfe->res->hw_ops;
+
+	if (!ops->vfe_buf_update || !ops->vfe_buf_update(vfe, line, buf))
+		ops->vfe_wm_update(vfe, line->output.wm_idx[0], buf->addr[0], line);
+}
+
 /*
  * vfe_buf_done - Process write master done interrupt
  * @vfe: VFE Device
@@ -484,9 +510,7 @@ void vfe_buf_done(struct vfe_device *vfe, int wm)
 	output->buf[index] = vfe_buf_get_pending(output);
 
 	if (output->buf[index]) {
-		ops->vfe_wm_update(vfe, output->wm_idx[0],
-				   output->buf[index]->addr[0],
-				   line);
+		vfe_give_buf(vfe, line, output->buf[index]);
 		ops->reg_update(vfe, line->id);
 	} else {
 		output->gen2.active_num--;
@@ -550,8 +574,7 @@ int vfe_enable_output_v2(struct vfe_line *line)
 		if (!output->buf[i])
 			break;
 		output->gen2.active_num++;
-		ops->vfe_wm_update(vfe, output->wm_idx[0],
-				   output->buf[i]->addr[0], line);
+		vfe_give_buf(vfe, line, output->buf[i]);
 		ops->reg_update(vfe, line->id);
 	}
 
@@ -586,8 +609,7 @@ int vfe_queue_buffer_v2(struct camss_video *vid,
 	if (output->state == VFE_OUTPUT_ON &&
 	    output->gen2.active_num < 2) {
 		output->buf[output->gen2.active_num++] = buf;
-		ops->vfe_wm_update(vfe, output->wm_idx[0],
-				   buf->addr[0], line);
+		vfe_give_buf(vfe, line, buf);
 		ops->reg_update(vfe, line->id);
 	} else {
 		vfe_buf_add_pending(output, buf);
@@ -906,6 +928,12 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
 	return 0;
 }
 
+/* The pixel path takes two pixels in a clock. The bus moves 32 bytes, at most 4.25 for a pixel. */
+static u32 pix480_clock(const char *name, u64 pixel_clock)
+{
+	return pixel_clock / (strstarts(name, "camnoc") ? 4 : 2);
+}
+
 static int vfe_match_clock_names(struct vfe_device *vfe,
 				 struct camss_clock *clock)
 {
@@ -971,7 +999,8 @@ static int vfe_set_clock_rates(struct vfe_device *vfe)
 				u8 bpp;
 
 				if (j == VFE_LINE_PIX) {
-					tmp = pixel_clock[j];
+					tmp = vfe->pix480 ? pix480_clock(clock->name, pixel_clock[j]) :
+							     pixel_clock[j];
 				} else {
 					struct vfe_line *l = &vfe->line[j];
 
@@ -1052,7 +1081,8 @@ static int vfe_check_clock_rates(struct vfe_device *vfe)
 				u8 bpp;
 
 				if (j == VFE_LINE_PIX) {
-					tmp = pixel_clock[j];
+					tmp = vfe->pix480 ? pix480_clock(clock->name, pixel_clock[j]) :
+							     pixel_clock[j];
 				} else {
 					struct vfe_line *l = &vfe->line[j];
 
@@ -2116,6 +2146,7 @@ int msm_vfe_register_entities(struct vfe_device *vfe,
 			video_out->line_based = 0;
 		}
 
+		video_out->isp480 = i == VFE_LINE_PIX && vfe->pix480;
 		video_out->nformats = vfe->line[i].nformats;
 		video_out->formats = vfe->line[i].formats;
 

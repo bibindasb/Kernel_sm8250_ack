@@ -16,6 +16,7 @@
 #include <linux/uaccess.h>
 #include <media/v4l2-mc.h>
 #include "camss.h"
+#include "camss-pix-480.h"
 #include "camss-rawdump-480.h"
 #include "camss-vfe-480-pix.h"
 
@@ -41,7 +42,7 @@
 #define STATS_SLOT	SZ_512K
 #define STATS_BYTES	(STATS_WM_NUM * STATS_SLOT)
 
-static bool pix480_reg_allowed(u32 off, bool stats)
+bool pix480_reg_allowed(u32 off, bool stats)
 {
 	bool read = off & PIX480_FULL_READ;
 	u32 wm;

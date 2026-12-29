@@ -172,6 +172,8 @@
 #define		TPG_COLOR_BOX_CFG_MODE		0
 #define		TPG_COLOR_BOX_PATTERN_SEL	2
 
+#include "camss-pix-480.h"
+
 static void __csid_configure_rx(struct csid_device *csid,
 				struct csid_phy_config *phy, int vc)
 {
@@ -332,6 +334,15 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
 	/* Loop through all enabled ports and configure a stream for each */
 	for (i = 0; i < MSM_CSID_MAX_SRC_STREAMS; i++)
 		if (csid->phy.en_vc & BIT(i)) {
+			/* The last port of a full CSID is the pixel path, with RDI0 for the RAW frame. */
+			if (i == 3 && !csid_is_lite(csid)) {
+				__csid_configure_rx(csid, &csid->phy, 0);
+				if (pix480_csid(csid, enable)) {
+					__csid_configure_rdi_stream(csid, enable, 0, 0);
+					__csid_ctrl_rdi(csid, enable, 0);
+				}
+				continue;
+			}
 			if (tg->enabled)
 				__csid_configure_testgen(csid, enable, i, 0);
 

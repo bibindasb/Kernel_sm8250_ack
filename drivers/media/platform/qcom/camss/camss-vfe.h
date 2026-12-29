@@ -97,6 +97,7 @@ struct vfe_line {
 };
 
 struct vfe_device;
+struct pix480;
 
 struct vfe_hw_ops {
 	void (*enable_irq)(struct vfe_device *vfe);
@@ -120,6 +121,9 @@ struct vfe_hw_ops {
 	void (*vfe_buf_done)(struct vfe_device *vfe, int port_id);
 	void (*vfe_wm_update)(struct vfe_device *vfe, u8 wm, u32 addr,
 			      struct vfe_line *line);
+	/* Optional: lines whose buffers go to several write masters. */
+	bool (*vfe_buf_update)(struct vfe_device *vfe, struct vfe_line *line,
+			       struct camss_buffer *buf);
 };
 
 struct vfe_isr_ops {
@@ -167,6 +171,7 @@ struct vfe_device {
 	const struct vfe_hw_ops_gen1 *ops_gen1;
 	struct vfe_isr_ops isr_ops;
 	struct camss_video_ops video_ops;
+	struct pix480 *pix480;
 	struct device *genpd;
 	struct device_link *genpd_link;
 };
@@ -240,6 +245,7 @@ extern const struct camss_formats vfe_formats_rdi_8x96;
 extern const struct camss_formats vfe_formats_pix_8x96;
 extern const struct camss_formats vfe_formats_rdi_845;
 extern const struct camss_formats vfe_formats_pix_845;
+extern const struct camss_formats vfe_formats_pix_480;
 
 extern const struct vfe_hw_ops vfe_ops_4_1;
 extern const struct vfe_hw_ops vfe_ops_4_7;

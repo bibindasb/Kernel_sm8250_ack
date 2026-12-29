@@ -27,6 +27,7 @@ qcom-camss-objs += \
 		camss-rawdump-480.o \
 		camss-rawcapture-480.o \
 		camss-pixfull-480.o \
+		camss-pix-480.o \
 		camss-vfe-680.o \
 		camss-vfe-gen1.o \
 		camss-vfe-gen3.o \

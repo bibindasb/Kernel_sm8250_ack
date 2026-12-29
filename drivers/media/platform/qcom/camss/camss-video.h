@@ -21,7 +21,7 @@
 
 struct camss_buffer {
 	struct vb2_v4l2_buffer vb;
-	dma_addr_t addr[3];
+	dma_addr_t addr[8];
 	struct list_head queue;
 };
 
@@ -48,6 +48,7 @@ struct camss_video {
 	unsigned int line_based;
 	const struct camss_format_info *formats;
 	unsigned int nformats;
+	bool isp480;		/* every buffer holds all outputs of the IFE, see camss-pix-480.h */
 };
 
 int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,

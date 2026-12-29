@@ -16,6 +16,7 @@
 #include <media/videobuf2-dma-sg.h>
 
 #include "camss-video.h"
+#include "camss-pix-480.h"
 #include "camss.h"
 #include "camss-rawdump-480.h"
 
@@ -214,6 +215,9 @@ static int video_check_format(struct camss_video *video)
 	struct v4l2_pix_format_mplane *sd_pix = &format.fmt.pix_mp;
 	int ret;
 
+	if (video->isp480)
+		return pix480_check(video);
+
 	sd_pix->pixelformat = pix->pixelformat;
 	ret = video_get_subdev_format(video, &format);
 	if (ret < 0)
@@ -346,6 +350,8 @@ static void video_stop_streaming(struct vb2_queue *q)
 	video_device_pipeline_stop(vdev);
 
 	video->ops->flush_buffers(video, VB2_BUF_STATE_ERROR);
+	if (video->isp480)
+		pix480_forget(video);
 }
 
 static void video_unprepare_streaming(struct vb2_queue *q)
@@ -433,6 +439,9 @@ static int video_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 		return -EINVAL;
 
 	f->pixelformat = video->formats[i].pixelformat;
+	/* A private format: the core has no name for it. */
+	if (f->pixelformat == V4L2_PIX_FMT_ISP480)
+		strscpy(f->description, "ISP 480 Pictures and RAW", sizeof(f->description));
 
 	return 0;
 }
@@ -476,7 +485,7 @@ static int video_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	return 0;
 }
 
-static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
+static int __video_try_fmt_generic(struct camss_video *video, struct v4l2_format *f)
 {
 	unsigned int alignment = video->bpl_alignment;
 	struct v4l2_pix_format_mplane *pix_mp;
@@ -560,6 +569,14 @@ static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
 	return 0;
 }
 
+static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
+{
+	if (video->isp480)
+		return pix480_try_fmt(f);
+
+	return __video_try_fmt_generic(video, f);
+}
+
 static int video_try_fmt(struct file *file, void *fh, struct v4l2_format *f)
 {
 	struct camss_video *video = video_drvdata(file);
@@ -615,6 +632,11 @@ static long camss_private_ioctl(struct file *file, void *priv, bool valid_prio,
 		if (!valid_prio)
 			return -EBUSY;
 		return pix480_full_capture(video_drvdata(file), arg);
+	}
+	if (((struct camss_video *)video_drvdata(file))->isp480) {
+		if (!valid_prio)
+			return -EBUSY;
+		return pix480_ioctl(video_drvdata(file), cmd, arg);
 	}
 	if (cmd != _IOW('V', BASE_VIDIOC_PRIVATE + 17, __u64))
 		return -ENOTTY;
@@ -732,6 +754,7 @@ int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,
 	q = &video->vb2_q;
 	q->drv_priv = video;
 	q->mem_ops = &vb2_dma_sg_memops;
+	q->allow_cache_hints = 1;
 	q->ops = &msm_video_vb2_q_ops;
 	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
 	q->io_modes = VB2_DMABUF | VB2_MMAP | VB2_READ;
